@@ -48,4 +48,3 @@ use the editor.
 - `godown` = `godown_silos` (`isGodownKind`). Sales: `record_rice_sale`, any place, lots via `placeEntries`; a sale is a `sold` `drying_events` row.
 - Issue to Production: non-paddy silos get a `drying_events` arrival, machines a holding entry.
 - Sales/Issue to Production places: `usePlacePick()`.
-- Runs with `paddy_issued_for_production_id` are checked against the input batch (`prod_apply`), never `remaining_qtl`. Stored Directly paddy sits in `godown_lots`/`godown_lot_inventory`, moved by `sync_stored_stock_on_issue`. Why: each quantity is deducted once.
