@@ -44,6 +44,7 @@ import { isGodown } from "@/lib/godown-arrivals";
 import {
   getDryerActivityDisplayStatus,
   getStatusTone,
+  getTrueAvailableCapacity,
   roomLeft,
   STATUS_TONE_CLASSES,
 } from "@/lib/storage-activity";
