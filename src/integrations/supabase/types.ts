@@ -5038,6 +5038,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      assert_place_can_receive_load: {
+        Args: { p_place_id: string; p_quantity: number }
+        Returns: undefined
+      }
       assert_storage_locations_available: {
         Args: { p_storage_place_ids: string[] }
         Returns: boolean
@@ -5624,6 +5628,16 @@ export type Database = {
         Returns: string
       }
       start_drying_run: { Args: { p_session_id: string }; Returns: string }
+      start_issue_to_production: {
+        Args: {
+          p_batti_id: string
+          p_process: string
+          p_run_date: string
+          p_shares: Json
+          p_variety: string
+        }
+        Returns: undefined
+      }
       start_legacy_dryer_run: {
         Args: { p_dryer_id: string }
         Returns: {

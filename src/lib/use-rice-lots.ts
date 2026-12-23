@@ -16,7 +16,7 @@ export function useRiceLotRecords(enabled: boolean): StorageRecords {
         await supabase
           .from("production_runs")
           .select(
-            "id, created_at, run_date, rice_qtl, paddy_used_qtl, rice_silo_id, batch_id, paddy_batches(batch_number, owner_name, variety, paddy_intakes(lot_number))), paddy_issued_for_production!paddy_issued_for_production_id(issue_name, process, issued_at)",
+            "id, created_at, run_date, rice_qtl, paddy_used_qtl, rice_silo_id, batch_id, paddy_batches(batch_number, owner_name, variety, paddy_intakes(lot_number)), paddy_issued_for_production!paddy_issued_for_production_id(issue_name, process, issued_at)",
           )
           .order("created_at", { ascending: false })
       ).data ?? [],

@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ActiveTransferAdjustments, AdjustmentLines } from "@/components/transfer-adjustments";
-import { roomLeft } from "@/lib/storage-activity";
+import { busyReason, roomLeft } from "@/lib/storage-activity";
+import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { isGodown } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { processKey } from "@/lib/processes";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
@@ -607,7 +609,6 @@ function Production() {
     onError: (e: any) => toast.error(e?.message || t("Could not issue to production")),
     mutationFn: async () => {
       const selectedIssueContext = displayedIssuedItems.find((it: any) => it.key === productionRows[0]?.key) ?? null;
-      const selectedIssueId = selectedIssueContext?.items?.[0]?.id ?? null;
       const selectedIssueProcess = selectedIssueContext?.process ?? null;
       const selectedIssueVariety = selectedIssueContext?.variety ?? null;
 
@@ -643,6 +644,7 @@ function Production() {
         qtyQtl: toQtlFromTon(allocation.requestedTon),
       }));
 
+      const shares: Array<{ issue_id: string; place_id: string; quantity: number }> = [];
       for (const row of validRows) {
         const qtyTon = Number(row.qty) || 0;
         const qtyQtl = toQtlFromTon(qtyTon);
@@ -656,81 +658,24 @@ function Production() {
           throw new Error(t("Unable to allocate the requested quantity across the selected paddy silos in fill order"));
         }
         for (const share of split.shares) {
-          const issued = share.issued;
-          const { error } = await supabase.from("production_runs").insert({
-            run_date: runDate,
-            batch_id: issued.batch_id,
-            paddy_issued_for_production_id: issued.id,
-            // Only a paddy silo reads its lots from this record; other kinds get an arrival
-            // in the movement record when the load is completed.
-            paddy_silo_id:
-              ((uniquePaddySilos ?? []).find((item: any) => String(item.id) === share.placeId)?.type ?? "paddy_silo") === "paddy_silo"
-                ? share.placeId
-                : null,
-            batti_id: selectedBatti,
-            process: issued.process || selectedProductionProcess || "raw rice",
-            paddy_used_qtl: share.quantity,
-            rice_qtl: 0,
-            bran_qtl: 0,
-            broken_rice_qtl: 0,
-            husk_qtl: 0,
-            notes: null,
-          });
-          if (error) throw error;
+          shares.push({ issue_id: String(share.issued.id), place_id: share.placeId, quantity: share.quantity });
         }
       }
 
-      // NOTE: Do NOT update the physical silo `quantity` here. The correct flow is:
-      // 1) Create production_runs entries
-      // 2) Mark selected silos as LOADING and record loading_started_at via RPC
-      // 3) Only when the operator clicks COMPLETE should the silo `quantity` be increased.
-
-      // Mark each selected place as loading. A place that could not be marked is reported,
-      // because the paddy is already issued to it.
-      const notMarked: string[] = [];
-      for (const allocation of plannedPaddySiloAllocations) {
-        if (!allocation.id || allocation.qtyQtl <= 0) continue;
-        let { error: markError } = await supabase.rpc("record_silo_loading_start", {
-          silo_id: allocation.id,
-          issue_id: selectedIssueId,
-          qty_qtl: allocation.qtyQtl,
-          batti_id: selectedBatti || null,
-          process_text: selectedIssueProcess || null,
-          variety_text: selectedIssueVariety || null,
-        });
-        if (markError) {
-          ({ error: markError } = await supabase
-            .from("storage_places")
-            .update({
-              activity_status: "loading",
-              loading_started_at: new Date().toISOString(),
-              loading_issue_id: selectedIssueId,
-              loading_qty_qtl: allocation.qtyQtl,
-              loading_batti_id: selectedBatti || null,
-              loading_process: selectedIssueProcess || null,
-              loading_variety: selectedIssueVariety || null,
-            })
-            .eq("id", allocation.id));
-        }
-        if (markError) {
-          console.error("Could not mark the place as loading:", markError);
-          const place = (uniquePaddySilos ?? []).find((item: any) => String(item.id) === String(allocation.id));
-          notMarked.push(String(place?.name || "—"));
-        }
-      }
-
-      return { notMarked };
+      // One step in the database: every place and input batch is checked first, then the
+      // usage records and the "loading" marks are saved together, or nothing is.
+      const { error } = await supabase.rpc("start_issue_to_production", {
+        p_shares: shares,
+        p_run_date: runDate,
+        p_batti_id: selectedBatti || null,
+        p_process: selectedIssueProcess || null,
+        p_variety: selectedIssueVariety || null,
+      });
+      if (error) throw error;
     },
-    onSuccess: (context: { notMarked: string[] }) => {
-      if (context.notMarked.length > 0) {
-        toast.error(
-          t("Paddy was issued, but {places} could not be marked as loading. Refresh and check it before issuing again.", {
-            places: context.notMarked.join(", "),
-          }),
-        );
-      } else {
-        toast.success(t("Paddy usage recorded"));
-      }
+    onSuccess: () => {
+      toast.success(t("Paddy usage recorded"));
+      godownArrivals.clear();
       qc.invalidateQueries({ queryKey: ["paddy-issued"] });
       qc.invalidateQueries({ queryKey: ["recent-runs"] });
       qc.invalidateQueries({ queryKey: ["storage-paddy-silos"] });
@@ -750,8 +695,8 @@ function Production() {
 
   const togglePaddySiloSelection = (siloId: string) => {
     const silo = (uniquePaddySilos ?? []).find((item: any) => String(item.id) === String(siloId));
-    const activityStatus = String(silo?.activity_status ?? "").trim().toLowerCase();
-    if (["loading", "unloading"].includes(activityStatus)) {
+    // A place that is loading, unloading or running cannot take another load.
+    if (busyReason({ activity: silo?.activity_status, dryingStatus: silo?.drying_status })) {
       return;
     }
 
@@ -775,6 +720,25 @@ function Production() {
 
   const selectedProductionProcess = selectedProductionGroup?.process ? sentenceCaseProcess(selectedProductionGroup.process).trim() : "";
   const selectedProductionVariety = selectedProductionGroup?.variety?.trim() ?? "";
+
+  // Paddy issued into a godown names its lot and variety, like every other arrival there.
+  const godownArrivals = useGodownArrivals();
+  const issueGodownEntries = useMemo<GodownArrivalEntry[]>(
+    () =>
+      selectedPaddySiloAllocationPlan.flatMap((allocation) => {
+        const place = (uniquePaddySilos ?? []).find((item: any) => String(item.id) === allocation.id);
+        if (!isGodown(place?.type)) return [];
+        return [{
+          key: allocation.id,
+          godown: { id: allocation.id, name: allocation.name },
+          product: "paddy" as const,
+          lockProduct: true,
+          variety: selectedProductionVariety,
+          quantity: allocation.requestedTon,
+        }];
+      }),
+    [selectedPaddySiloAllocationPlan, uniquePaddySilos, selectedProductionVariety],
+  );
 
   const selectedAlternatePaddySiloVarieties = useMemo(() => {
     const raw = paddySiloVarietyById.get(String(selectedAlternatePaddySilo)) ?? "";
@@ -973,6 +937,11 @@ function Production() {
         <form onSubmit={(e) => {
           e.preventDefault();
           if (!isProductionDisabled) {
+            const godownProblem = godownArrivals.problem(issueGodownEntries);
+            if (godownProblem) {
+              toast.error(godownProblem);
+              return;
+            }
             setConfirmDialogOpen(true);
           }
         }} className="space-y-4">
@@ -1063,8 +1032,8 @@ function Production() {
                     {uniquePaddySilos?.map((s: any) => {
                       const isSelected = selectedPaddySiloIds.includes(String(s.id));
                       const selectionOrder = isSelected ? selectedPaddySiloIds.indexOf(String(s.id)) + 1 : null;
-                      const isSelectable = !["loading", "unloading"].includes(String(s.activity_status ?? "").trim().toLowerCase());
-                      return renderPaddySiloCard(s, isSelected, selectionOrder, () => togglePaddySiloSelection(String(s.id)), isSelectable);
+                      // The card itself refuses a busy place and says why.
+                      return renderPaddySiloCard(s, isSelected, selectionOrder, () => togglePaddySiloSelection(String(s.id)));
                     })}
                   </div>
                 ) : (
@@ -1096,6 +1065,9 @@ function Production() {
                     </div>
                   </div>
                 ) : null}
+                {issueGodownEntries.map((entry) => (
+                  <div key={entry.key}>{godownArrivals.fields(entry)}</div>
+                ))}
                 {selectedPaddySiloRow ? (
                   <div className="text-xs text-muted-foreground">
                     {selectedPaddySiloHasCapacity ? (
@@ -1232,7 +1204,7 @@ function Production() {
                   ),
                 );
                 void mismatchGuard.run(
-                  {
+                  godownArrivals.guard({
                     movement: "Issue to paddy silo",
                     incoming: [
                       {
@@ -1250,8 +1222,11 @@ function Production() {
                       name: String(paddySiloById.get(id) || "Paddy silo"),
                       inside: lotsFromInventory(paddySiloInventoryById.get(String(id)) ?? []),
                     })),
-                  },
-                  () => recordProduction.mutateAsync(),
+                  }, issueGodownEntries),
+                  () =>
+                    godownArrivals
+                      .plan(issueGodownEntries, "Issue to Production", selectedProductionGroup?.items?.[0]?.batch_id ?? null)
+                      .then(() => recordProduction.mutateAsync()),
                 );
               }}
               disabled={recordProduction.isPending}

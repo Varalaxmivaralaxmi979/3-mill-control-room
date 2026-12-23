@@ -5614,7 +5614,8 @@ function PlantPage() {
                                       <div className="text-sm text-muted-foreground">{dest.name}</div>
                                       {isGodown(dest.type) && godownArrivals.fields(dryerGodownEntry(batchId, dest))}
                                       {(() => {
-                                        const room = dest.capacity == null ? null : Math.max(0, Number(dest.capacity) - Number(dest.quantity || 0));
+                                        // Grain already on its way into the place is not free room.
+                                        const room = dest.capacity == null ? null : getTrueAvailableCapacity(dest);
                                         const match = matchSourceQuantity({
                                           sourceTotal: Math.min(currentBatchQty, Number(unloadDryerQuantities[String(batch.dryerId)] ?? currentBatchQty)),
                                           otherDestinationsTotal:
@@ -5863,9 +5864,8 @@ function PlantPage() {
                                 inside:
                                   Number(place?.quantity || 0) > 0
                                     ? lotsFromInventory(
-                                        ["cooker", "boiler"].includes(String(place?.type))
-                                          ? buildCookerEntries(targetId, dryingEvents ?? [])
-                                          : buildPaddyEntries(targetId, issued ?? [], dryingEvents ?? []),
+                                        // Read by the kind of place, so a rice silo or godown is compared with what it really holds.
+                                        placeEntries(place, { ...riceLotRecords, issued: issued ?? [], dryingEvents: dryingEvents ?? [] }),
                                       )
                                     : [],
                               };

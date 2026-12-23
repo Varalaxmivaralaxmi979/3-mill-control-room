@@ -2390,50 +2390,14 @@ export function CookerWorkflow({
     if (!operationId) return;
     setIsCompletingUnload(true);
     try {
-      const persistedUnload = unloadHistory.find(
-        (entry: any) => String(entry.cooker_operation_id) === String(operationId),
-      );
-      const persistedDestinationIds = (persistedUnload?.cooker_unload_destinations ?? [])
-        .map((destination: any) => destination.target_silo_id)
-        .filter(Boolean);
       await flushTransferAdjustments();
       const { error } = await supabase.rpc("complete_unload_cooker", {
         p_cooker_operation_id: operationId,
       });
       if (error) throw error;
 
-      const destinationIds = Array.from(
-        new Set(
-          (persistedDestinationIds.length > 0
-            ? persistedDestinationIds.map((destination_silo_id: string) => ({
-                destination_silo_id,
-                quantity: "",
-              }))
-            : allocations.length > 0
-              ? allocations
-              : [{ destination_silo_id: destinationId, quantity: unloadQuantity }]
-          )
-            .map((allocation: any) => allocation.destination_silo_id)
-            .filter(Boolean),
-        ),
-      );
-
-      if (destinationIds.length > 0) {
-        const processValue = String(unloadMetadata.process || unloadBatch?.process || "").trim();
-        const varietyValue = String(unloadMetadata.variety || unloadBatch?.variety || "").trim();
-
-        const { error: destinationUpdateError } = await supabase
-          .from("storage_places")
-          .update({
-            activity_status: "holding",
-            loading_process: processValue || null,
-            loading_variety: varietyValue || null,
-          })
-          .in("id", destinationIds);
-
-        if (destinationUpdateError) throw destinationUpdateError;
-      }
-
+      // The database decides each destination's status: one with another load still on its
+      // way stays Loading, and a running machine keeps running.
       toast.success(w("Cooker unload completed"));
       refresh();
       setUnloadOperationId("");
