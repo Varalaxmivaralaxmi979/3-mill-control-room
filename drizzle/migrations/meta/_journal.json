@@ -29,6 +29,13 @@
       "when": 1798029048153,
       "tag": "0003_godown_batch_spans_lots",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798030423735,
+      "tag": "0004_issue_and_unload_checks",
+      "breakpoints": true
     }
   ]
 }
