@@ -81,7 +81,7 @@ import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { isPlacePicked } from "@/lib/place-picks";
 import { usePlacePick } from "@/lib/use-place-picks";
-import { PLACE_KIND_LABELS, isRiceKind, placeEntries } from "@/lib/storage-moves";
+import { PLACE_KIND_LABELS, isGodownKind, isRiceKind, placeEntries } from "@/lib/storage-moves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { planUnload, settleUnload } from "@/lib/direct-to-plant";
 import { canonicalVariety, distinctVarieties, suggestVarieties } from "@/lib/variety-suggestions";
@@ -546,6 +546,17 @@ function Intake() {
     [storagePlaces, unloadPick],
   );
   const riceRecords = useRiceLotRecords(unloadPick.types.some(isRiceKind));
+  // A lot number only means something where grain is kept by lot: a godown. A Direct to Plant
+  // truck going into a silo or machine has none.
+  const usesLotNumber = (intake: any) => {
+    if (intake?.paddy_batches?.storage_choice === "stored") return true;
+    const saved = Array.isArray(intake?.unload_destinations) ? intake.unload_destinations : [];
+    return saved.some((entry: any) =>
+      isGodownKind(
+        (storagePlaces ?? []).find((s: any) => String(s.id) === String(entry.place_id))?.type,
+      ),
+    );
+  };
   const unloadRecords = { ...riceRecords, issued: siloIssued, dryingEvents: siloDryingEvents };
   const unloadOrder: string[] =
     completeForm.start_location_ids ??
@@ -582,7 +593,7 @@ function Intake() {
       (
         await supabase
           .from("paddy_intakes")
-          .select("*, paddy_batches(batch_number, owner_name, variety)")
+          .select("*, paddy_batches(batch_number, owner_name, variety, storage_choice)")
           .order("created_at", { ascending: false })
           .limit(10)
       ).data ?? [],
@@ -1031,7 +1042,7 @@ function Intake() {
           p_number_of_bags: completeForm.number_of_bags
             ? Number(completeForm.number_of_bags)
             : null,
-          p_lot_number: completeForm.lot_number || null,
+          p_lot_number: usesLotNumber(pendingComplete) ? completeForm.lot_number || null : null,
           p_remarks: completeForm.remarks || null,
           p_process: completeForm.process || defaultProcessKey(processes),
           p_batti_id: completeForm.batti_id || null,
@@ -1765,7 +1776,7 @@ function Intake() {
       toast.error(t("Selected silo does not have enough available capacity for this unload"));
       return;
     }
-    if (!completeForm.lot_number.trim()) {
+    if (usesLotNumber(pendingComplete) && !completeForm.lot_number.trim()) {
       setShowLotWarningDialog(true);
       return;
     }
@@ -2301,9 +2312,11 @@ function Intake() {
                           <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                             {t("Variety:")}{' '}{item.paddy_batches?.variety || "—"}
                           </span>
-                          <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
-                            {t("Lot")}{' '}{item.lot_number || "No Lot"}
-                          </span>
+                          {(usesLotNumber(item) || item.lot_number) && (
+                            <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
+                              {t("Lot")}{' '}{item.lot_number || "No Lot"}
+                            </span>
+                          )}
                           <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
                             {item.paddy_batches?.storage_choice === "drying" ||
                             item.paddy_batches?.storage_choice === "direct_production"
@@ -2531,6 +2544,7 @@ function Intake() {
                           <>
                             {!isStoredDirect && renderUnloadLoading(pendingComplete ?? item)}
                             <div className="grid sm:grid-cols-2 gap-3">
+                              {usesLotNumber(pendingComplete ?? item) && (
                               <div className="space-y-2">
                                 <div className="flex min-h-7 items-center justify-between gap-2">
 <Label className="shrink-0 whitespace-nowrap">{t("Lot Number")}</Label>
@@ -2544,6 +2558,7 @@ function Intake() {
                                   placeholder={t("Enter lot number")}
                                 />
                               </div>
+                              )}
                               <div className="space-y-2">
                                 <div className="flex min-h-7 items-center justify-between gap-2">
                                   <Label className="shrink-0 whitespace-nowrap">{t("Bag Size")}</Label>
@@ -2843,9 +2858,11 @@ function Intake() {
                       <div className="rounded-2xl border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] font-semibold tracking-[0.16em] text-sky-700">
                         {fmtDate(r.intake_date)}
                       </div>
-                      <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-2 py-1 text-[10px] font-semibold tracking-[0.16em] text-rose-700">
-                        {t("Lot")}{' '}{r.lot_number || "No Lot"}
-                      </div>
+                      {(usesLotNumber(r) || r.lot_number) && (
+                        <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-2 py-1 text-[10px] font-semibold tracking-[0.16em] text-rose-700">
+                          {t("Lot")}{' '}{r.lot_number || "No Lot"}
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -2910,9 +2927,11 @@ function Intake() {
                           <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-1 text-[10px] font-medium tracking-[0.16em] text-slate-700">
                             {t("Variety:")}{' '}{r.paddy_batches?.variety || "—"}
                           </div>
-                          <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-3 py-1 text-[10px] font-medium tracking-[0.16em] text-rose-700">
-                            {t("Lot")}{' '}{r.lot_number || "No Lot"}
-                          </div>
+                          {(usesLotNumber(r) || r.lot_number) && (
+                            <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-3 py-1 text-[10px] font-medium tracking-[0.16em] text-rose-700">
+                              {t("Lot")}{' '}{r.lot_number || "No Lot"}
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <div className="rounded-2xl border border-purple-200 bg-purple-50 px-3 py-1 text-[10px] font-medium tracking-[0.16em] text-purple-700">
