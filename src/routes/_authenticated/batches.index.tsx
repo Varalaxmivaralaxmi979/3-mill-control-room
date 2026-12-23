@@ -45,6 +45,7 @@ import { PaginationControls } from "@/components/pagination-controls";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useRoles, useSession, useTabPermissions } from "@/lib/auth";
 import { useLanguage } from "@/lib/language";
+import { GodownBatchesCard } from "@/components/godown-arrival";
 import { ISSUE_TO_PRODUCTION_PERMISSION } from "@/lib/tab-access";
 import { getBatchStatusMeta } from "@/lib/batch-status";
 
@@ -946,6 +947,7 @@ function Page() {
           />
         )}
       </Card>
+      <GodownBatchesCard product="paddy" />
     </div>
   );
 }

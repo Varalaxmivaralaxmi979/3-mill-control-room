@@ -1721,14 +1721,173 @@ export type Database = {
           },
         ]
       }
+      godown_arrival_plans: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          godown_id: string
+          id: string
+          lot_number: string
+          paddy_batch_id: string | null
+          product: Database["public"]["Enums"]["product_type"]
+          quantity: number
+          source: string
+          variety: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          godown_id: string
+          id?: string
+          lot_number: string
+          paddy_batch_id?: string | null
+          product: Database["public"]["Enums"]["product_type"]
+          quantity?: number
+          source?: string
+          variety?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          godown_id?: string
+          id?: string
+          lot_number?: string
+          paddy_batch_id?: string | null
+          product?: Database["public"]["Enums"]["product_type"]
+          quantity?: number
+          source?: string
+          variety?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "godown_arrival_plans_godown_id_fkey"
+            columns: ["godown_id"]
+            isOneToOne: false
+            referencedRelation: "storage_places"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "godown_arrival_plans_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "batch_payables"
+            referencedColumns: ["batch_id"]
+          },
+          {
+            foreignKeyName: "godown_arrival_plans_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "batch_receivables"
+            referencedColumns: ["batch_id"]
+          },
+          {
+            foreignKeyName: "godown_arrival_plans_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "paddy_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      godown_batch_counters: {
+        Row: {
+          last_number: number
+          product: Database["public"]["Enums"]["product_type"]
+        }
+        ComputedFields: never
+        Insert: {
+          last_number?: number
+          product: Database["public"]["Enums"]["product_type"]
+        }
+        Update: {
+          last_number?: number
+          product?: Database["public"]["Enums"]["product_type"]
+        }
+        Relationships: []
+      }
+      godown_batches: {
+        Row: {
+          batch_number: string
+          created_at: string
+          created_by: string | null
+          godown_id: string
+          id: string
+          lot_number: string
+          paddy_batch_id: string | null
+          product: Database["public"]["Enums"]["product_type"]
+          quantity: number
+          source: string
+          variety: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          batch_number: string
+          created_at?: string
+          created_by?: string | null
+          godown_id: string
+          id?: string
+          lot_number: string
+          paddy_batch_id?: string | null
+          product: Database["public"]["Enums"]["product_type"]
+          quantity?: number
+          source?: string
+          variety?: string | null
+        }
+        Update: {
+          batch_number?: string
+          created_at?: string
+          created_by?: string | null
+          godown_id?: string
+          id?: string
+          lot_number?: string
+          paddy_batch_id?: string | null
+          product?: Database["public"]["Enums"]["product_type"]
+          quantity?: number
+          source?: string
+          variety?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "godown_batches_godown_id_fkey"
+            columns: ["godown_id"]
+            isOneToOne: false
+            referencedRelation: "storage_places"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "godown_batches_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "batch_payables"
+            referencedColumns: ["batch_id"]
+          },
+          {
+            foreignKeyName: "godown_batches_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "batch_receivables"
+            referencedColumns: ["batch_id"]
+          },
+          {
+            foreignKeyName: "godown_batches_paddy_batch_id_fkey"
+            columns: ["paddy_batch_id"]
+            isOneToOne: false
+            referencedRelation: "paddy_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       godown_lot_inventory: {
         Row: {
           created_at: string
           godown_id: string
           id: string
           lot_number: string
+          product: Database["public"]["Enums"]["product_type"] | null
           quantity_qtl: number
           updated_at: string
+          variety: string | null
         }
         ComputedFields: never
         Insert: {
@@ -1736,16 +1895,20 @@ export type Database = {
           godown_id: string
           id?: string
           lot_number: string
+          product?: Database["public"]["Enums"]["product_type"] | null
           quantity_qtl?: number
           updated_at?: string
+          variety?: string | null
         }
         Update: {
           created_at?: string
           godown_id?: string
           id?: string
           lot_number?: string
+          product?: Database["public"]["Enums"]["product_type"] | null
           quantity_qtl?: number
           updated_at?: string
+          variety?: string | null
         }
         Relationships: [
           {
@@ -5206,6 +5369,10 @@ export type Database = {
         Args: { p_dried_plant_batch_id: string; p_dryer_id: string }
         Returns: number
       }
+      next_godown_batch_number: {
+        Args: { p_product: Database["public"]["Enums"]["product_type"] }
+        Returns: string
+      }
       next_issue_to_unload_number: {
         Args: Record<PropertyKey, never>
         Returns: number
@@ -5214,6 +5381,18 @@ export type Database = {
       peek_issue_to_unload_number: {
         Args: Record<PropertyKey, never>
         Returns: number
+      }
+      plan_godown_arrival: {
+        Args: {
+          p_godown_id: string
+          p_lot_number: string
+          p_paddy_batch_id?: string
+          p_product: Database["public"]["Enums"]["product_type"]
+          p_quantity?: number
+          p_source?: string
+          p_variety: string
+        }
+        Returns: undefined
       }
       receive_into_machine: {
         Args: {

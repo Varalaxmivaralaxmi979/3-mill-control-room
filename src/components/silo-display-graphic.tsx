@@ -9,6 +9,7 @@ const TYPE_MAP: Record<string, SiloType> = {
   boiler: "boiler",
   rice_silo: "rice",
   final_rice_silo: "final-rice",
+  godown: "godown",
 };
 
 export function SiloDisplayGraphic({

@@ -10,6 +10,7 @@ import { ton, fmtDate } from "@/lib/format";
 import { useSession, useRoles } from "@/lib/auth";
 import { MasterResetDialog } from "@/components/master-reset-dialog";
 import { useLanguage } from "@/lib/language";
+import { GodownBatchesCard } from "@/components/godown-arrival";
 
 export const Route = createFileRoute("/_authenticated/stock/$product")({
   component: StockHistory,
@@ -202,6 +203,7 @@ function StockHistory() {
           </TableBody>
         </Table>
       </Card>
+      {product !== "paddy" && <GodownBatchesCard product={product} />}
     </div>
   );
 }

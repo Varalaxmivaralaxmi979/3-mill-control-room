@@ -78,6 +78,8 @@ import { Badge } from "@/components/ui/badge";
 import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { useGodownLots } from "@/components/godown-arrival";
+import { arrivalProblem, findLot, isGodown, lotVarietyMismatch, resolveLot } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { isPlacePicked } from "@/lib/place-picks";
 import { usePlacePick } from "@/lib/use-place-picks";
@@ -558,6 +560,53 @@ function Intake() {
     );
   };
   const unloadRecords = { ...riceRecords, issued: siloIssued, dryingEvents: siloDryingEvents };
+  // A truck unloaded into a godown joins a paddy lot there. Its variety is checked against
+  // the lot only (a warning), and the godown batch carries the truck's paddy batch number.
+  const godownLots = useGodownLots();
+  const intakeGodowns = (intake: any): any[] => {
+    const ids: unknown[] =
+      intake?.paddy_batches?.storage_choice === "stored"
+        ? [completeForm.paddy_silo_id || completeForm.start_location_id]
+        : (Array.isArray(intake?.unload_destinations) ? intake.unload_destinations : []).map(
+            (entry: any) => entry.place_id,
+          );
+    return (storagePlaces ?? []).filter(
+      (place: any) => isGodown(place.type) && ids.some((id) => String(id) === String(place.id)),
+    );
+  };
+  const intakeLotNumber = (intake: any): string => {
+    const lot = (completeForm.lot_number || "").trim();
+    const godown = lot ? intakeGodowns(intake)[0] : null;
+    return godown ? resolveLot(godownLots, String(godown.id), lot) : lot;
+  };
+  const renderGodownLotNote = (intake: any) => {
+    const godown = intakeGodowns(intake)[0];
+    if (!godown) return null;
+    const lot = (completeForm.lot_number || "").trim();
+    const variety = String(intake?.paddy_batches?.variety ?? "").trim();
+    const arrival = { product: "paddy" as const, lot, variety };
+    const problem = lot ? arrivalProblem(godownLots, String(godown.id), arrival) : null;
+    const differs = lotVarietyMismatch(godownLots, String(godown.id), arrival);
+    return (
+      <div className="grid gap-0.5 text-xs">
+        <div className="text-muted-foreground">
+          {t("Product")}: {t("Paddy")} · {t("Variety")}: {variety || "—"} · {t("Batch")}{" "}
+          {intake?.paddy_batches?.batch_number || "—"}
+        </div>
+        {problem ? (
+          <div className="font-medium text-destructive">{t(problem)}</div>
+        ) : differs ? (
+          <div className="font-medium text-warning-foreground">
+            {t("This lot holds {inside}. You will be asked to confirm, and the owner is alerted.", {
+              inside: differs,
+            })}
+          </div>
+        ) : lot && !findLot(godownLots, String(godown.id), lot) ? (
+          <div className="text-muted-foreground">{t("New lot in this godown.")}</div>
+        ) : null}
+      </div>
+    );
+  };
   const unloadOrder: string[] =
     completeForm.start_location_ids ??
     (completeForm.start_location_id ? [completeForm.start_location_id] : []);
@@ -1043,7 +1092,7 @@ function Intake() {
           p_number_of_bags: completeForm.number_of_bags
             ? Number(completeForm.number_of_bags)
             : null,
-          p_lot_number: usesLotNumber(pendingComplete) ? completeForm.lot_number || null : null,
+          p_lot_number: usesLotNumber(pendingComplete) ? intakeLotNumber(pendingComplete) || null : null,
           p_remarks: completeForm.remarks || null,
           p_process: completeForm.process || defaultProcessKey(processes),
           p_batti_id: completeForm.batti_id || null,
@@ -1082,7 +1131,7 @@ function Intake() {
         net_quantity_qtl: physicalQty,
         bag_size: completeForm.bag_size || null,
         number_of_bags: completeForm.number_of_bags ? +completeForm.number_of_bags : null,
-        lot_number: (completeForm.lot_number || "").trim() || null,
+        lot_number: intakeLotNumber(pendingComplete) || null,
         remarks: completeForm.remarks || null,
         unload_completed_at: new Date().toISOString(),
       };
@@ -1695,7 +1744,8 @@ function Intake() {
           return {
             id: share.id,
             name: share.name,
-            inside: lotsFromInventory(place ? placeEntries(place, unloadRecords) : []),
+            // A godown does not follow the matching rule; its lot is checked when the unload is completed.
+            inside: isGodown(place?.type) ? [] : lotsFromInventory(place ? placeEntries(place, unloadRecords) : []),
           };
         }),
       },
@@ -1806,7 +1856,60 @@ function Intake() {
       setShowLotWarningDialog(true);
       return;
     }
-    completeUnload.mutate();
+    const intake = pendingComplete;
+    const lot = intakeLotNumber(intake);
+    const godowns = lot ? intakeGodowns(intake) : [];
+    if (godowns.length === 0) {
+      completeUnload.mutate();
+      return;
+    }
+    const variety = String(intake?.paddy_batches?.variety ?? "").trim();
+    for (const godown of godowns) {
+      const problem = arrivalProblem(godownLots, String(godown.id), { product: "paddy", lot, variety });
+      if (problem) {
+        toast.error(`${godown.name}: ${t(problem)}`);
+        return;
+      }
+    }
+    void mismatchGuard.run(
+      {
+        movement: "Truck unload into godown",
+        incoming: [{ variety }],
+        destinations: godowns.map((godown: any) => {
+          const inside = lotVarietyMismatch(godownLots, String(godown.id), { product: "paddy", lot, variety });
+          return {
+            id: String(godown.id),
+            name: `${godown.name} · ${t("Lot")} ${lot}`,
+            inside: inside ? [{ variety: inside }] : [],
+          };
+        }),
+      },
+      async () => {
+        const physical = Math.max(
+          0,
+          Number(intake?.gross_weight_qtl || 0) - kgInputToStoredTon(completeForm.tare || 0),
+        );
+        const saved: any[] = Array.isArray(intake?.unload_destinations) ? intake.unload_destinations : [];
+        for (const godown of godowns) {
+          const planned = saved.find((entry: any) => String(entry.place_id) === String(godown.id));
+          const { error } = await supabase.rpc("plan_godown_arrival", {
+            p_godown_id: godown.id,
+            p_lot_number: lot,
+            p_product: "paddy",
+            p_variety: variety,
+            p_quantity: godowns.length === 1 ? physical : Number(planned?.quantity ?? physical),
+            p_paddy_batch_id: intake?.batch_id ?? null,
+            p_source: "Truck intake",
+          });
+          if (error) {
+            toast.error(error.message);
+            return false;
+          }
+        }
+        await completeUnload.mutateAsync();
+        return true;
+      },
+    );
   };
 
   const confirmLotWarning = () => {
@@ -2450,6 +2553,7 @@ function Intake() {
                                     }
                                     placeholder={t("Enter lot number")}
                                   />
+                                  {renderGodownLotNote(item)}
                                 </div>
                                 <div className="space-y-2">
                                   <Label>{t("Select Godown")}</Label>
@@ -2598,6 +2702,7 @@ function Intake() {
                                   }
                                   placeholder={t("Enter lot number")}
                                 />
+                                {renderGodownLotNote(item)}
                               </div>
                               )}
                               <div className="space-y-2 sm:col-span-3">

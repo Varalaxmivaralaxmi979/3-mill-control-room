@@ -69,6 +69,8 @@ import {
   getDerivedQty,
 } from "@/lib/inventory";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { isGodown } from "@/lib/godown-arrivals";
 
 import { equipmentProcessDone, isCookerLikeType } from "@/lib/cooker-equipment";
 import { TransferSideBox } from "@/components/transfer-side-box";
@@ -81,6 +83,7 @@ import { TransferAdjustmentsEditor } from "@/components/transfer-adjustments";
 import { adjustmentPayload, adjustmentsError, type AdjustmentEntry } from "@/lib/transfer-adjustments";
 import {
   isGodownKind,
+  isRiceKind,
   isStorageKind,
   movePath,
   siloTransferKinds as transferKindsFor,
@@ -679,13 +682,29 @@ function Page() {
       quantity,
       remarks,
       adjustments,
+      godown,
     }: {
       sourceId: string;
       destinationId?: string;
       quantity: number;
       remarks?: string;
       adjustments?: ReturnType<typeof adjustmentPayload>;
+      /** Product, lot and variety when the destination is a godown. */
+      godown?: { product: string; lot: string; variety: string } | undefined;
     }) => {
+      // Said before the grain moves, once per record that will land in the godown.
+      const planGodown = async (part: number, source: string) => {
+        if (!godown || !destinationId) return;
+        const { error } = await supabase.rpc("plan_godown_arrival", {
+          p_godown_id: destinationId,
+          p_lot_number: godown.lot,
+          p_product: godown.product,
+          p_variety: godown.variety,
+          p_quantity: part,
+          p_source: source,
+        });
+        if (error) throw error;
+      };
       const sourceSilo = (silosWithDerivedQty ?? []).find(
         (silo: StorageSilo) => String(silo.id) === String(sourceId),
       );
@@ -733,6 +752,7 @@ function Page() {
 
       if (path === "storage") {
         // One record for the move: each lot keeps its batch, variety, process and process done.
+        await planGodown(qtyValue, `From ${sourceSilo.name}`);
         const { error } = await supabase.rpc("move_stock_between_storage", {
           p_source_id: sourceId,
           p_destination_id: destinationId,
@@ -796,6 +816,7 @@ function Page() {
               ? t("This boiler has no batch ready to unload. An unload already started is completed in Plant.")
               : t("This cooker has no batch ready to unload. An unload already started is completed in Plant."),
           );
+        await planGodown(qtyValue, boiler ? "Boiler unload" : "Cooker unload");
         const { error } = await supabase.rpc("start_unload_cooker", {
           p_cooker_operation_id: operation.id,
           p_allocations: [{ destination_silo_id: destinationId, quantity: qtyValue }],
@@ -829,10 +850,11 @@ function Page() {
             t("This dryer does not have that much finished drying to unload. Finish the drying in Plant first."),
           );
         for (const part of plan) {
+          await planGodown(part.quantity, "Dryer unload");
           const { error } = await supabase.rpc("start_unload_batch", {
             p_dried_batch_id: part.driedBatchId,
             p_unload_quantity: part.quantity,
-            p_allocations: [{ target_silo_id: destinationId, quantity: part.quantity, lot_number: null }],
+            p_allocations: [{ target_silo_id: destinationId, quantity: part.quantity, lot_number: godown?.lot ?? null }],
           });
           if (error) throw error;
         }
@@ -1570,6 +1592,20 @@ function Page() {
   const transferTakesAdjustments =
     Boolean(transferSourceSilo && transferDestinationSilo) &&
     movePath(transferSourceSilo!.type, transferDestinationSilo!.type) === "storage";
+  // Grain moved into a godown names its product, lot and variety; rice silos send rice.
+  const godownArrivals = useGodownArrivals();
+  const transferGodownEntries: GodownArrivalEntry[] =
+    transferSourceSilo && transferDestinationSilo && isGodown(transferDestinationSilo.type)
+      ? [
+          {
+            key: `silos|${transferSourceSilo.id}|${transferDestinationSilo.id}`,
+            godown: { id: String(transferDestinationSilo.id), name: transferDestinationSilo.name },
+            product: isRiceKind(transferSourceSilo.type) ? "rice" : "paddy",
+            variety: String(transferSourceLots[0]?.variety ?? ""),
+            quantity: Number(transferQuantity || 0),
+          },
+        ]
+      : [];
   const submitTransfer = (muteRoute = false) => {
     if (!transferSourceId) return;
     const nextQty = Number(transferQuantity || 0);
@@ -1588,8 +1624,14 @@ function Page() {
       toast.error(t(adjustmentError));
       return;
     }
+    const godownProblem = godownArrivals.problem(transferGodownEntries);
+    if (godownProblem) {
+      toast.error(godownProblem);
+      return;
+    }
+    const transferGodown = transferGodownEntries[0] ? godownArrivals.arrival(transferGodownEntries[0]) : undefined;
     void mismatchGuard.run(
-      {
+      godownArrivals.guard({
         movement: "Storage transfer",
         incoming: transferSourceLots,
         destinations: transferDestinationSilo
@@ -1601,9 +1643,10 @@ function Page() {
               },
             ]
           : [],
-      },
+      }, transferGodownEntries),
       async () => {
         await unloadMutation.mutateAsync({
+          godown: transferGodown,
           sourceId: transferSourceId,
           destinationId: transferDestinationSilo ? String(transferDestinationSilo.id) : "",
           quantity: nextQty,
@@ -1625,6 +1668,7 @@ function Page() {
     setTransferQuantity("");
     setTransferRemarks("");
     setTransferAdjustments([]);
+    godownArrivals.clear();
     setTransferDialogOpen(true);
   };
 
@@ -3347,6 +3391,9 @@ function Page() {
               />
             </div>
 
+            {transferGodownEntries.map((entry) => (
+              <div key={entry.key}>{godownArrivals.fields(entry)}</div>
+            ))}
             {transferTakesAdjustments && Number(transferQuantity || 0) > 0 ? (
               <TransferAdjustmentsEditor
                 sourceTypes={[transferSourceSilo!.type]}

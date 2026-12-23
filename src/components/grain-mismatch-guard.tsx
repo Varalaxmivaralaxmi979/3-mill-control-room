@@ -42,7 +42,13 @@ export type MovementCheck = {
   /** "Silo to Dryer", "Dryer to Silo", ... */
   movement: string;
   incoming: MovingLot[];
-  destinations: Array<{ id: string | null | undefined; name: string; inside: MovingLot[] }>;
+  destinations: Array<{
+    id: string | null | undefined;
+    name: string;
+    inside: MovingLot[];
+    /** What is compared for this destination instead of `incoming`: a godown lot compares variety only. */
+    incoming?: MovingLot[];
+  }>;
 };
 
 type Found = {
@@ -101,15 +107,16 @@ async function inspect(queryClient: QueryClient, check: MovementCheck): Promise<
   const found: Found[] = [];
   for (const destination of check.destinations) {
     const inside = await withHistory(queryClient, destination.inside);
-    const kinds = findMismatches(inside, incoming, rules);
+    const arriving = destination.incoming ? await withHistory(queryClient, destination.incoming) : incoming;
+    const kinds = findMismatches(inside, arriving, rules);
     if (kinds.length > 0)
       found.push({
         id: destination.id ? String(destination.id) : null,
         name: destination.name,
         kinds,
         inside,
-        incoming,
-        timeNotes: timeGapNotes(inside, incoming, rules),
+        incoming: arriving,
+        timeNotes: timeGapNotes(inside, arriving, rules),
       });
   }
   return found;

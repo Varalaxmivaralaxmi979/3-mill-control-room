@@ -37,6 +37,8 @@ import { useTransferRules } from "@/lib/use-transfer-rules";
 import { isGodownKind, isRiceKind, PLACE_KIND_LABELS, STORAGE_KINDS, storageEntries } from "@/lib/storage-moves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { isGodown } from "@/lib/godown-arrivals";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
 import { toast } from "sonner";
@@ -2259,6 +2261,31 @@ export function CookerWorkflow({
     }
   };
 
+  // What is unloaded into a godown names its product, lot and variety.
+  const godownArrivals = useGodownArrivals();
+  const unloadGodownEntry = (place: any, quantity?: number): GodownArrivalEntry => ({
+    key: `${equipment}|${unloadOperation?.id ?? ""}|${place?.id}`,
+    godown: { id: String(place?.id), name: String(place?.name || "Godown") },
+    product: "paddy",
+    variety: unloadMetadata.variety,
+    ...(quantity === undefined ? {} : { quantity }),
+  });
+  const unloadGodownEntries = (): GodownArrivalEntry[] => {
+    const chosen = allocations.filter(
+      (allocation) => allocation.destination_silo_id && Number(allocation.quantity) > 0,
+    );
+    const list =
+      chosen.length === 0 && destinationId && Number(unloadQuantity) > 0
+        ? [{ destination_silo_id: destinationId, quantity: unloadQuantity }]
+        : chosen;
+    return list.flatMap((allocation) => {
+      const place: any = destinations.find(
+        (item: any) => String(item.id) === String(allocation.destination_silo_id),
+      );
+      return place && isGodown(place.type) ? [unloadGodownEntry(place, Number(allocation.quantity))] : [];
+    });
+  };
+
   const startUnload = async () => {
     if (!unloadOperation) return;
     setIsStartingUnload(true);
@@ -2304,8 +2331,14 @@ export function CookerWorkflow({
         ].filter(Boolean),
       ),
     );
+    const godownEntries = unloadGodownEntries();
+    const godownProblem = godownArrivals.problem(godownEntries);
+    if (godownProblem) {
+      toast.error(godownProblem);
+      return;
+    }
     return mismatchGuard.run(
-      {
+      godownArrivals.guard({
         movement: equipment === "boiler" ? "Boiler unload" : "Cooker unload",
         incoming: [
           {
@@ -2338,8 +2371,18 @@ export function CookerWorkflow({
                 : lotsFromInventory(siloEntries(String(id))),
           };
         }),
+      }, godownEntries),
+      async () => {
+        try {
+          await godownArrivals.plan(godownEntries, equipment === "boiler" ? "Boiler unload" : "Cooker unload");
+        } catch (error: any) {
+          toast.error(error?.message || "The godown lot could not be saved");
+          return false;
+        }
+        const started = await startUnload();
+        if (started) godownArrivals.clear();
+        return started;
       },
-      () => startUnload(),
     );
   };
   const completeUnload = async (operationId = unloadOperation?.id) => {
@@ -4448,6 +4491,7 @@ export function CookerWorkflow({
                                   <div className="text-sm text-muted-foreground">
                                     Allocated: {ton(allocation.quantity)}
                                   </div>
+                                  {isGodown(destination?.type) && godownArrivals.fields(unloadGodownEntry(destination))}
                                   {(() => {
                                     const room =
                                       destination?.capacity == null

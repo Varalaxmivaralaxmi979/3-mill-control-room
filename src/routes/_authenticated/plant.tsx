@@ -38,6 +38,8 @@ import { UnloadSiloAnalysisDialog } from "@/components/unload-silo-analysis-dial
 import { CookerWorkflow } from "@/components/cooker-workflow";
 import { IssueToDryerPanel } from "@/components/issue-to-dryer-panel";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { isGodown } from "@/lib/godown-arrivals";
 import {
   getDryerActivityDisplayStatus,
   getStatusTone,
@@ -3159,6 +3161,20 @@ function PlantPage() {
     },
   });
 
+  // Dried paddy unloaded into a godown names its product, lot and variety.
+  const godownArrivals = useGodownArrivals();
+  const dryerGodownEntry = (batchId: string, dest: any, quantity?: number): GodownArrivalEntry => {
+    const dried: any = (driedPlantBatches ?? []).find((row: any) => String(row.id) === String(batchId));
+    const details: any = getDriedBatchDetails(batchId);
+    return {
+      key: `dryer|${batchId}|${dest?.id}`,
+      godown: { id: String(dest?.id), name: String(dest?.name || "Godown") },
+      product: "paddy",
+      variety: dried?.variety || details?.sourceDetails?.[0]?.variety,
+      ...(quantity === undefined ? {} : { quantity }),
+    };
+  };
+
   // Mutation: Start unload workflow (creates active batch)
   const startUnloadBatch = useMutation({
     mutationFn: async ({ driedBatchId, unloadQuantity, allocations }: any) => {
@@ -5580,6 +5596,7 @@ function PlantPage() {
                                   <div key={`${batchId}-${dest.id}`} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_140px] sm:items-center">
                                     <div className="space-y-2">
                                       <div className="text-sm text-muted-foreground">{dest.name}</div>
+                                      {isGodown(dest.type) && godownArrivals.fields(dryerGodownEntry(batchId, dest))}
                                       {(() => {
                                         const room = dest.capacity == null ? null : Math.max(0, Number(dest.capacity) - Number(dest.quantity || 0));
                                         const match = matchSourceQuantity({
@@ -5743,7 +5760,19 @@ function PlantPage() {
                               targetSilo: targetId,
                               qty: Number(unloadTargetQuantities[batchId]?.[targetId] ?? 0),
                               lotNumber: null,
-                            }));
+                            }))
+                            .map((allocation: any) => {
+                              const place: any = allUnloadDestinations.find(
+                                (dest: any) => String(dest.id) === String(allocation.targetSilo),
+                              );
+                              if (!isGodown(place?.type) || !(allocation.qty > 0)) return allocation;
+                              const godownEntry = dryerGodownEntry(batchId, place, allocation.qty);
+                              return {
+                                ...allocation,
+                                lotNumber: godownArrivals.arrival(godownEntry).lot || null,
+                                godownEntry,
+                              };
+                            });
 
                           // Godown lots go into the selected godown, one entry per lot
                           const godownAllocations = godownTargetId
@@ -5770,6 +5799,17 @@ function PlantPage() {
                           });
                         });
 
+                        const godownEntries: GodownArrivalEntry[] = batchesToStart.flatMap((item) =>
+                          item.allocations.flatMap((allocation: any) =>
+                            allocation.godownEntry ? [allocation.godownEntry as GodownArrivalEntry] : [],
+                          ),
+                        );
+                        const godownProblem = godownArrivals.problem(godownEntries);
+                        if (godownProblem) {
+                          toast.error(godownProblem);
+                          return;
+                        }
+
                         if (batchesToStart.length === 0) {
                           toast.error(t("No valid unload operations to start"));
                           return;
@@ -5784,7 +5824,7 @@ function PlantPage() {
                           ),
                         );
                         void mismatchGuard.run(
-                          {
+                          godownArrivals.guard({
                             movement: "Dryer unload",
                             incoming: batchesToStart.map((item) => {
                               const dried: any = driedPlantBatches.find(
@@ -5814,12 +5854,13 @@ function PlantPage() {
                                     : [],
                               };
                             }),
-                          },
-                          () => Promise.all(
+                          }, godownEntries),
+                          () => godownArrivals.plan(godownEntries, "Dryer unload").then(() => Promise.all(
                           batchesToStart.map((item) =>
                             startUnloadBatch.mutateAsync(item)
                           )
-                        ).then(() => {
+                        )).then(() => {
+                          godownArrivals.clear();
                           // Clear the selection UI
                           setSelectedUnloadDryerIds([]);
                           setUnloadDryerQuantities({});

@@ -1,4 +1,4 @@
-export type SiloType = "paddy" | "mill-paddy" | "dryer" | "cooker" | "boiler" | "rice" | "final-rice";
+export type SiloType = "paddy" | "mill-paddy" | "dryer" | "cooker" | "boiler" | "rice" | "final-rice" | "godown";
 export type SiloStatus = "filling" | "holding" | "drying" | "cooking" | "discharging";
 
 export interface GraphicProps {
@@ -27,6 +27,7 @@ export const TYPE_LABEL: Record<SiloType, string> = {
   boiler: "Boiler",
   rice: "Rice Silo",
   "final-rice": "Final Rice Silo",
+  godown: "Godown",
 };
 
 export const GRAIN: Record<SiloType, { top: string; bottom: string }> = {
@@ -37,6 +38,7 @@ export const GRAIN: Record<SiloType, { top: string; bottom: string }> = {
   boiler: { top: "var(--grain-paddy-light)", bottom: "var(--grain-paddy)" },
   rice: { top: "var(--grain-rice-light)", bottom: "var(--grain-rice)" },
   "final-rice": { top: "var(--grain-rice-light)", bottom: "var(--grain-rice)" },
+  godown: { top: "var(--grain-paddy-light)", bottom: "var(--grain-paddy)" },
 };
 
 export const clampFill = (fill: number) => Math.min(100, Math.max(0, fill));

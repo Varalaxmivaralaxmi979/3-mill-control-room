@@ -15,6 +15,20 @@
       "when": 1798027804873,
       "tag": "0001_cancel_paddy_unload",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798028739903,
+      "tag": "0002_godown_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798029048153,
+      "tag": "0003_godown_batch_spans_lots",
+      "breakpoints": true
     }
   ]
 }
