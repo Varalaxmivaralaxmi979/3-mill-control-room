@@ -5,7 +5,11 @@
  */
 export type BatchStatusMeta = { label: string; tone: string };
 
-type IntakeLike = { unload_started_at?: string | null; unload_completed_at?: string | null };
+type IntakeLike = {
+  unload_started_at?: string | null;
+  unload_completed_at?: string | null;
+  cancelled_at?: string | null;
+};
 
 export type BatchStatusInput = {
   status?: string | null;
@@ -22,6 +26,7 @@ const TONE = {
   unloaded: "bg-emerald-100 text-emerald-800 border border-emerald-200",
   issued: "bg-sky-100 text-sky-800 border border-sky-200",
   done: "bg-muted text-muted-foreground",
+  cancelled: "bg-rose-100 text-rose-800 border border-rose-200",
 };
 
 export function getBatchStatusMeta(batch: BatchStatusInput | null | undefined): BatchStatusMeta {
@@ -30,7 +35,12 @@ export function getBatchStatusMeta(batch: BatchStatusInput | null | undefined): 
   const remaining = Number(batch?.remaining_qtl ?? 0);
   const total = Number(batch?.net_quantity_qtl ?? 0);
   const raw = batch?.paddy_intakes;
-  const intakes: IntakeLike[] = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const all: IntakeLike[] = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  // A batch whose every truck was cancelled never arrived.
+  if (all.length > 0 && all.every((i) => !!i?.cancelled_at)) {
+    return { label: "Cancelled", tone: TONE.cancelled };
+  }
+  const intakes = all.filter((i) => !i?.cancelled_at);
 
   if (status === "drying" || storageChoice === "drying") {
     return { label: "Drying", tone: TONE.drying };

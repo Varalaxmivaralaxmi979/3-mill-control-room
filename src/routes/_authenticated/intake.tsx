@@ -635,6 +635,7 @@ function Intake() {
         )
         .gt("gross_weight_qtl", 0)
         .is("unload_completed_at", null)
+        .is("cancelled_at", null)
         .order("created_at", { ascending: false });
       // Throwing keeps the last good list on screen instead of showing an empty one.
       if (res.error) throw res.error;
@@ -1771,6 +1772,31 @@ function Intake() {
 
   const [showLotWarningDialog, setShowLotWarningDialog] = useState(false);
 
+  // Cancelling keeps the truck's record and its Issue to Unload number; it only leaves Pending Unloads.
+  const [cancelTarget, setCancelTarget] = useState<any>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const cancelUnload = useMutation({
+    mutationFn: async (payload: { intakeId: string; reason: string }) => {
+      const res = await supabase.rpc("cancel_paddy_unload", {
+        p_intake_id: payload.intakeId,
+        p_reason: payload.reason.trim() || null,
+      });
+      if (res.error) throw res.error;
+      return payload.intakeId;
+    },
+    onSuccess: (intakeId) => {
+      toast.success(t("Unload cancelled"));
+      setCancelTarget(null);
+      setCancelReason("");
+      setPendingComplete((prev: any) => (prev?.id === intakeId ? null : prev));
+      qc.setQueryData(["pending-unloads"], (old: any) =>
+        Array.isArray(old) ? old.filter((item: any) => item.id !== intakeId) : old,
+      );
+      qc.invalidateQueries({ refetchType: "all" });
+    },
+    onError: (e: any) => toast.error(e.message),
+  });
+
   const handleCompleteUnload = () => {
     if (cannotCompleteDueToSiloCapacity) {
       toast.error(t("Selected silo does not have enough available capacity for this unload"));
@@ -2346,6 +2372,18 @@ function Intake() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          data-testid="cancel-unload"
+                          onClick={() => {
+                            setCancelReason("");
+                            setCancelTarget(item);
+                          }}
+                        >
+                          {t("Cancel Unload")}
+                        </Button>
                         {!isStarted && (
                           <Button
                             size="sm"
@@ -2841,12 +2879,16 @@ function Intake() {
         <h3 className="text-lg font-semibold mb-3">{t("Recent Intake")}</h3>
         <div className="space-y-4">
           {(recent ?? []).map((r: any) => {
-            const status = r.unload_completed_at
+            const status = r.cancelled_at
+              ? "Cancelled"
+              : r.unload_completed_at
               ? "Completed"
               : r.unload_started_at
                 ? "In Progress"
                 : "Pending";
-            const statusClasses = r.unload_completed_at
+            const statusClasses = r.cancelled_at
+              ? "bg-rose-100 text-rose-800 border-rose-200"
+              : r.unload_completed_at
               ? "bg-emerald-100 text-emerald-800 border-emerald-200"
               : r.unload_started_at
                 ? "bg-amber-100 text-amber-900 border-amber-200"
@@ -2857,6 +2899,16 @@ function Intake() {
                 key={r.id}
                 className="w-full overflow-hidden rounded-2xl border border-border bg-white shadow-sm"
               >
+                {r.cancelled_at && (
+                  <div
+                    data-testid="recent-cancelled"
+                    className="border-b border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
+                  >
+                    {r.issue_number ? `${issueToUnloadLabel(t("Issue to Unload"), r.issue_number)} · ` : ""}
+                    {t("Cancelled")}{' '}{fmtDateTime(r.cancelled_at)}
+                    {r.cancel_reason ? ` · ${t("Reason:")} ${r.cancel_reason}` : ""}
+                  </div>
+                )}
                 <div className="hidden sm:flex sm:items-center sm:gap-4 sm:p-3">
                   <div className="min-w-0 flex-1">
                     <div className="text-base font-semibold text-foreground truncate">
@@ -2900,7 +2952,7 @@ function Intake() {
                       <div className="text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
                         {t("Unload Started")}</div>
                       <div className="text-sm font-semibold text-foreground truncate">
-                        {r.unload_started_at ? fmtDateTime(r.unload_started_at) : "Pending"}
+                        {r.unload_started_at ? fmtDateTime(r.unload_started_at) : r.cancelled_at ? "Not started" : "Pending"}
                       </div>
                     </div>
 
@@ -2908,7 +2960,7 @@ function Intake() {
                       <div className="text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
                         {t("Unload Completed")}</div>
                       <div className="text-sm font-semibold text-foreground truncate">
-                        {r.unload_completed_at ? fmtDateTime(r.unload_completed_at) : "Pending"}
+                        {r.unload_completed_at ? fmtDateTime(r.unload_completed_at) : r.cancelled_at ? "Cancelled" : "Pending"}
                       </div>
                     </div>
                   </div>
@@ -2977,14 +3029,14 @@ function Intake() {
                         <div className="text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
                           {t("Unload Started")}</div>
                         <div className="mt-1 text-sm font-semibold text-foreground break-words">
-                          {r.unload_started_at ? fmtDateTime(r.unload_started_at) : "Pending"}
+                          {r.unload_started_at ? fmtDateTime(r.unload_started_at) : r.cancelled_at ? "Not started" : "Pending"}
                         </div>
                       </div>
                       <div className="rounded-2xl border border-border bg-muted/10 p-3">
                         <div className="text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
                           {t("Unload Completed")}</div>
                         <div className="mt-1 text-sm font-semibold text-foreground break-words">
-                          {r.unload_completed_at ? fmtDateTime(r.unload_completed_at) : "Pending"}
+                          {r.unload_completed_at ? fmtDateTime(r.unload_completed_at) : r.cancelled_at ? "Cancelled" : "Pending"}
                         </div>
                       </div>
                     </div>
@@ -2998,6 +3050,52 @@ function Intake() {
           )}
         </div>
       </div>
+      <AlertDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open && !cancelUnload.isPending) setCancelTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("Cancel this unload?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelTarget?.issue_number
+                ? `${issueToUnloadLabel(t("Issue to Unload"), cancelTarget.issue_number)} · `
+                : ""}
+              {cancelTarget?.truck_number || t("No vehicle number")}
+              {". "}
+              {cancelTarget?.unload_started_at
+                ? t("Unloading has started. Cancelling frees the place it was loading into and adds nothing to stock.")
+                : t("Nothing is added to stock.")}{" "}
+              {t("The record and its number are kept and shown as Cancelled in Recent Intake.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="cancel-unload-reason">{t("Reason (optional)")}</Label>
+            <Textarea
+              id="cancel-unload-reason"
+              value={cancelReason}
+              maxLength={300}
+              onChange={(e) => setCancelReason(e.target.value)}
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelUnload.isPending}>{t("Keep unload")}</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={cancelUnload.isPending || !cancelTarget}
+              onClick={() =>
+                cancelUnload.mutate({ intakeId: cancelTarget.id, reason: cancelReason })
+              }
+            >
+              {cancelUnload.isPending ? t("Cancelling...") : t("Cancel Unload")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={showLotWarningDialog} onOpenChange={setShowLotWarningDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>

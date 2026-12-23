@@ -2800,6 +2800,9 @@ export type Database = {
           bag_size: string | null
           batch_id: string
           batti_id: string | null
+          cancel_reason: string | null
+          cancelled_at: string | null
+          cancelled_by: string | null
           created_at: string
           created_by: string | null
           deduction_qtl: number
@@ -2830,6 +2833,9 @@ export type Database = {
           bag_size?: string | null
           batch_id: string
           batti_id?: string | null
+          cancel_reason?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
           created_by?: string | null
           deduction_qtl?: number
@@ -2859,6 +2865,9 @@ export type Database = {
           bag_size?: string | null
           batch_id?: string
           batti_id?: string | null
+          cancel_reason?: string | null
+          cancelled_at?: string | null
+          cancelled_by?: string | null
           created_at?: string
           created_by?: string | null
           deduction_qtl?: number
@@ -4919,6 +4928,10 @@ export type Database = {
           stage: string
           total_quantity: number
         }[]
+      }
+      cancel_paddy_unload: {
+        Args: { p_intake_id: string; p_reason?: string }
+        Returns: undefined
       }
       cancel_pending_issue_to_dryer: {
         Args: { p_drying_session_id: string }

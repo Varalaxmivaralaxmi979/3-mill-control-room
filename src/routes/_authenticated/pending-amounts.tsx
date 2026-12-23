@@ -32,10 +32,13 @@ function PendingAmounts() {
     queryFn: async () => {
       const { data } = await supabase
         .from("paddy_batches")
-        .select("*, paddy_intakes(truck_number, gross_weight_qtl, tare_weight_qtl, deduction_qtl, lot_number, purchase_rate_qtl), procurements(id, purchase_rate, total_amount, payment_mode, supplier_id, suppliers(name))")
+        .select("*, paddy_intakes(truck_number, gross_weight_qtl, tare_weight_qtl, deduction_qtl, lot_number, purchase_rate_qtl, cancelled_at), procurements(id, purchase_rate, total_amount, payment_mode, supplier_id, suppliers(name))")
         .eq("owner_type", "private")
         .order("created_at", { ascending: false });
       return (data ?? []).filter((b: any) => {
+        // A cancelled truck brought nothing, so nothing is owed for it.
+        const trucks = Array.isArray(b.paddy_intakes) ? b.paddy_intakes : [];
+        if (trucks.length > 0 && trucks.every((i: any) => i?.cancelled_at)) return false;
         const p = b.procurements?.[0];
         return !p || !p.total_amount || +p.total_amount === 0;
       });

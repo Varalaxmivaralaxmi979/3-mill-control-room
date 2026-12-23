@@ -48,4 +48,22 @@ describe("paddy batch status", () => {
       getBatchStatusMeta({ status: "in_production", remaining_qtl: 0, net_quantity_qtl: 1000, paddy_intakes: [done] }).label,
     ).toBe("Completed");
   });
+
+  it("shows Cancelled when the batch's only truck was cancelled, started or not", () => {
+    expect(
+      getBatchStatusMeta({
+        status: "available",
+        paddy_intakes: [{ unload_started_at: null, unload_completed_at: null, cancelled_at: "2026-12-23T12:00:00Z" }],
+      }).label,
+    ).toBe("Cancelled");
+    expect(
+      getBatchStatusMeta({
+        status: "drying",
+        storage_choice: "drying",
+        paddy_intakes: [
+          { unload_started_at: "2026-12-23T11:00:00Z", unload_completed_at: null, cancelled_at: "2026-12-23T12:00:00Z" },
+        ],
+      }).label,
+    ).toBe("Cancelled");
+  });
 });

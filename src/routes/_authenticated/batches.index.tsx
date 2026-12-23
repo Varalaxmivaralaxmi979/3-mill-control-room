@@ -94,7 +94,7 @@ function Page() {
       (
         await supabase
           .from("paddy_batches")
-          .select("*, paddy_intakes(deduction_qtl, lot_number, unload_started_at, unload_completed_at)")
+          .select("*, paddy_intakes(deduction_qtl, lot_number, unload_started_at, unload_completed_at, cancelled_at)")
           .order("created_at", { ascending: false })
       ).data ?? [],
   });

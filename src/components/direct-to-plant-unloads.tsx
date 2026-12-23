@@ -23,6 +23,7 @@ export function DirectToPlantUnloads() {
           )
           .in("paddy_batches.storage_choice", ["drying", "direct_production"])
           .not("unload_started_at", "is", null)
+          .is("cancelled_at", null)
           .order("unload_started_at", { ascending: false })
           .order("id", { ascending: false })
           .limit(SHOWN),
