@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { fmtDateTime, ton } from "@/lib/format";
@@ -32,11 +33,16 @@ export function DirectToPlantUnloads() {
       const names = new Map(places.data.map((place) => [place.id, place.name]));
       return intakes.data.map((intake) => {
         const picked = Array.isArray(intake.unload_destinations) ? intake.unload_destinations : [];
-        const ids = picked
-          .map((entry) =>
-            entry && typeof entry === "object" && !Array.isArray(entry) ? String(entry["place_id"] ?? "") : "",
-          )
-          .filter(Boolean);
+        const entries = picked.filter(
+          (entry): entry is { [key: string]: Json | undefined } =>
+            Boolean(entry) && typeof entry === "object" && !Array.isArray(entry),
+        );
+        const ids = entries.map((entry) => String(entry["place_id"] ?? "")).filter(Boolean);
+        // Once weighed, each place records what it really received, deductions and additions included.
+        const settled = entries.filter((entry) => typeof entry["received"] === "number");
+        const received = settled.length
+          ? settled.reduce((sum, entry) => sum + Number(entry["received"]), 0)
+          : intake.net_quantity_qtl;
         if (ids.length === 0 && intake.paddy_silo_id) ids.push(intake.paddy_silo_id);
         const placeNames = ids.map((id) => names.get(id)).filter(Boolean);
         return {
@@ -47,7 +53,7 @@ export function DirectToPlantUnloads() {
           truck: intake.truck_number,
           places: placeNames.length ? placeNames.join(", ") : intake.paddy_batches.location || "—",
           gross: intake.gross_weight_qtl,
-          net: intake.net_quantity_qtl,
+          received,
           startedAt: intake.unload_started_at,
           completedAt: intake.unload_completed_at,
         };
@@ -84,9 +90,9 @@ export function DirectToPlantUnloads() {
                 </div>
               </div>
               <div className="shrink-0 text-right text-sm">
-                <div className="text-xs text-muted-foreground">{t("Net quantity")}</div>
+                <div className="text-xs text-muted-foreground">{t("Quantity received")}</div>
                 {row.completedAt ? (
-                  <div className="font-mono font-medium">{ton(row.net)}</div>
+                  <div className="font-mono font-medium">{ton(row.received)}</div>
                 ) : (
                   <>
                     <div className="font-mono font-medium">{t("After weighing")}</div>

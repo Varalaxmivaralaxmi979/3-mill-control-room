@@ -3,6 +3,7 @@ import { ActiveTransferAdjustments, AdjustmentLines } from "@/components/transfe
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { processKey } from "@/lib/processes";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { splitIssue } from "@/lib/issue-split";
 import { useProcesses } from "@/lib/use-processes";
 import { Fragment, useState, useMemo, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -648,54 +649,33 @@ function Production() {
         if (!group) throw new Error(t("Input batch not found"));
         if (qtyTon > toTonFromQtl(group.remaining)) throw new Error(t("Cannot use more than {quantity} ton remaining", { quantity: ton(group.remaining) }));
 
-        let remainingQtyQtl = qtyQtl;
-        let remainingSiloPlan = plannedPaddySiloAllocations.map((allocation) => ({ ...allocation }));
-
-        for (const issued of group.items) {
-          if (remainingQtyQtl <= 0) break;
-          const issuedRemaining = Number(issued.issued_qty || 0) - Number(issued.used_qty || 0);
-          if (issuedRemaining <= 0) continue;
-
-          while (remainingQtyQtl > 0 && remainingSiloPlan.length > 0) {
-            const allocation = remainingSiloPlan[0];
-            const allocationQtyQtl = Math.min(remainingQtyQtl, Math.min(issuedRemaining, allocation.qtyQtl));
-            if (allocationQtyQtl <= 0) {
-              remainingSiloPlan.shift();
-              continue;
-            }
-
-            const { error } = await supabase.from("production_runs").insert({
-              run_date: runDate,
-              batch_id: issued.batch_id,
-              paddy_issued_for_production_id: issued.id,
-              // Only a paddy silo reads its lots from this record; other kinds get an arrival
-              // in the movement record when the load is completed.
-              paddy_silo_id:
-                ((uniquePaddySilos ?? []).find((item: any) => String(item.id) === String(allocation.id))?.type ?? "paddy_silo") === "paddy_silo"
-                  ? allocation.id
-                  : null,
-              batti_id: selectedBatti,
-              process: issued.process || selectedProductionProcess || "raw rice",
-              paddy_used_qtl: allocationQtyQtl,
-              rice_qtl: 0,
-              bran_qtl: 0,
-              broken_rice_qtl: 0,
-              husk_qtl: 0,
-              notes: null,
-            });
-
-            if (error) throw error;
-
-            remainingQtyQtl -= allocationQtyQtl;
-            allocation.qtyQtl = Math.max(0, allocation.qtyQtl - allocationQtyQtl);
-            if (allocation.qtyQtl <= 0) {
-              remainingSiloPlan.shift();
-            }
-          }
-        }
-
-        if (remainingQtyQtl > 0) {
+        // Work the whole split out first, so nothing is saved when it does not fit.
+        const split = splitIssue(group.items as any[], plannedPaddySiloAllocations, qtyQtl);
+        if (split.left > 0) {
           throw new Error(t("Unable to allocate the requested quantity across the selected paddy silos in fill order"));
+        }
+        for (const share of split.shares) {
+          const issued = share.issued;
+          const { error } = await supabase.from("production_runs").insert({
+            run_date: runDate,
+            batch_id: issued.batch_id,
+            paddy_issued_for_production_id: issued.id,
+            // Only a paddy silo reads its lots from this record; other kinds get an arrival
+            // in the movement record when the load is completed.
+            paddy_silo_id:
+              ((uniquePaddySilos ?? []).find((item: any) => String(item.id) === share.placeId)?.type ?? "paddy_silo") === "paddy_silo"
+                ? share.placeId
+                : null,
+            batti_id: selectedBatti,
+            process: issued.process || selectedProductionProcess || "raw rice",
+            paddy_used_qtl: share.quantity,
+            rice_qtl: 0,
+            bran_qtl: 0,
+            broken_rice_qtl: 0,
+            husk_qtl: 0,
+            notes: null,
+          });
+          if (error) throw error;
         }
       }
 
@@ -704,15 +684,52 @@ function Production() {
       // 2) Mark selected silos as LOADING and record loading_started_at via RPC
       // 3) Only when the operator clicks COMPLETE should the silo `quantity` be increased.
 
-      return {
-        issueId: selectedIssueId,
-        processVal: selectedIssueProcess,
-        varietyVal: selectedIssueVariety,
-        allocations: plannedPaddySiloAllocations,
-      };
+      // Mark each selected place as loading. A place that could not be marked is reported,
+      // because the paddy is already issued to it.
+      const notMarked: string[] = [];
+      for (const allocation of plannedPaddySiloAllocations) {
+        if (!allocation.id || allocation.qtyQtl <= 0) continue;
+        let { error: markError } = await supabase.rpc("record_silo_loading_start", {
+          silo_id: allocation.id,
+          issue_id: selectedIssueId,
+          qty_qtl: allocation.qtyQtl,
+          batti_id: selectedBatti || null,
+          process_text: selectedIssueProcess || null,
+          variety_text: selectedIssueVariety || null,
+        });
+        if (markError) {
+          ({ error: markError } = await supabase
+            .from("storage_places")
+            .update({
+              activity_status: "loading",
+              loading_started_at: new Date().toISOString(),
+              loading_issue_id: selectedIssueId,
+              loading_qty_qtl: allocation.qtyQtl,
+              loading_batti_id: selectedBatti || null,
+              loading_process: selectedIssueProcess || null,
+              loading_variety: selectedIssueVariety || null,
+            })
+            .eq("id", allocation.id));
+        }
+        if (markError) {
+          console.error("Could not mark the place as loading:", markError);
+          const place = (uniquePaddySilos ?? []).find((item: any) => String(item.id) === String(allocation.id));
+          notMarked.push(String(place?.name || "—"));
+        }
+      }
+
+      return { notMarked };
     },
-    onSuccess: (context: any) => {
-      toast.success(t("Paddy usage recorded"));
+    onSuccess: (context: { notMarked: string[] }) => {
+      if (context.notMarked.length > 0) {
+        toast.error(
+          t("Paddy was issued, but {places} could not be marked as loading. Refresh and check it before issuing again.", {
+            places: context.notMarked.join(", "),
+          }),
+        );
+      } else {
+        toast.success(t("Paddy usage recorded"));
+      }
       qc.invalidateQueries({ queryKey: ["paddy-issued"] });
       qc.invalidateQueries({ queryKey: ["recent-runs"] });
       qc.invalidateQueries({ queryKey: ["storage-paddy-silos"] });
@@ -723,56 +740,7 @@ function Production() {
       qc.invalidateQueries({ queryKey: ["silos-storage-places"] });
       setProductionRows([]);
       setSelectedBatti("");
-      // Persist silo activity: mark selected silos as LOADING in the order they are filled.
-      (async () => {
-        try {
-          const issueId = context?.issueId ?? null;
-          const processVal = context?.processVal ?? null;
-          const varietyVal = context?.varietyVal ?? null;
-
-          for (const allocation of context?.allocations ?? []) {
-            if (!allocation.id || allocation.qtyQtl <= 0) continue;
-
-            const updatePayload = {
-              activity_status: "loading",
-              loading_started_at: new Date().toISOString(),
-              loading_issue_id: issueId,
-              loading_qty_qtl: allocation.qtyQtl,
-              loading_batti_id: selectedBatti || null,
-              loading_process: processVal || null,
-              loading_variety: varietyVal || null,
-            };
-
-            try {
-              const { error: directError } = await supabase.from("storage_places").update(updatePayload).eq("id", allocation.id);
-              if (directError) throw directError;
-            } catch (directErr) {
-              console.debug("storage_places direct loading update failed for selected silo:", directErr);
-            }
-
-            try {
-              await supabase.rpc("record_silo_loading_start", {
-                silo_id: allocation.id,
-                issue_id: issueId,
-                qty_qtl: allocation.qtyQtl,
-                batti_id: selectedBatti || null,
-                process_text: processVal || null,
-                variety_text: varietyVal || null,
-              });
-            } catch (err) {
-              console.debug("record_silo_loading_start failed for selected silo:", err);
-            }
-          }
-
-          qc.invalidateQueries({ queryKey: ["paddy-silo-loading"] });
-          qc.invalidateQueries({ queryKey: ["storage-paddy-silos"] });
-          qc.invalidateQueries({ queryKey: ["paddy-issued-loading-issues", loadingSilos?.map((ss: any) => ss.loading_issue_id).filter(Boolean)] });
-          qc.invalidateQueries({ refetchType: "all" });
-        } catch (err) {
-          console.debug("Failed to persist silo loading activity:", err);
-        }
-      })();
-
+      qc.invalidateQueries({ refetchType: "all" });
       setSelectedPaddySiloIds([]);
       setSelectedPaddySilo("");
       setSelectedAlternatePaddySilo("");
