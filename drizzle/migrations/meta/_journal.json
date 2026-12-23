@@ -1,5 +1,139 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798015481231,
+      "tag": "0000_mill_schema_part_1",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798015506664,
+      "tag": "0001_mill_schema_part_2",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798015533341,
+      "tag": "0002_mill_access_and_starting_rows",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798015555862,
+      "tag": "0003_mill_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798015728491,
+      "tag": "0004_mill_rebuilt_settings_pieces",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798015755855,
+      "tag": "0005_mill_plant_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798015823186,
+      "tag": "0006_mill_badges_and_drafts",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798015896710,
+      "tag": "0007_mill_move_grain_between_containers",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798015970382,
+      "tag": "0008_mill_sell_rice_from_any_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798016038470,
+      "tag": "0009_mill_issue_to_production_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798016114625,
+      "tag": "0010_mill_pick_sales_and_issue_places",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798016134467,
+      "tag": "0011_mill_godowns_and_sales_from_any_place",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798016156869,
+      "tag": "0012_mill_issue_split_across_machines",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798016179063,
+      "tag": "0013_mill_batches",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798016204811,
+      "tag": "0014_mill_transfer_adjustments",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798016230588,
+      "tag": "0015_mill_rebuilt_history_pieces",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798016261167,
+      "tag": "0016_mill_issue_to_unload_number",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798016335969,
+      "tag": "0017_mill_staff_only_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798016501271,
+      "tag": "0018_mill_close_visitor_access_to_actions",
+      "breakpoints": true
+    }
+  ]
 }

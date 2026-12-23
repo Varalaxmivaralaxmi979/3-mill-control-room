@@ -1,19 +1,19 @@
 {
-  "source": "github: dvdvsdAz/silos-and-process-trigger-og-mill-control-room (a Lovable project copied from Suprajakoppera/remix-of-og-mill-operator)",
+  "source": "github: shyam123126/3-allow-any-mill-control-room (a Lovable project; earlier copied from dvdvsdAz/silos-and-process-trigger-og-mill-control-room)",
   "items": [
     {
       "capability": "code",
       "source": "React 19 + TanStack Router SPA on Vite, Vercel functions under api/",
-      "outcome": "All screens, components and tests copied unchanged; build clean and all 142 tests pass. Sign-in page opens and offers first-time Owner setup.",
+      "outcome": "All screens, components and tests copied unchanged into this project; build clean and all 183 tests pass here. Sign-in page opens and offers first-time Owner setup.",
       "status": "verified",
       "next_action": ""
     },
     {
       "capability": "schema",
       "source": "224 files in supabase/migrations plus root-level SQL applied by hand",
-      "outcome": "Applied to this project's Lovable Cloud database from the repository SQL in 10 steps. Pieces missing from the repository SQL were rebuilt from how the app uses them: is_staff, owner_exists, dryer_holding_entries.transferred_at, mill_processes (with its usage count and rename/delete guard), transfer_destination_rules, grain_mismatch_events, route_departure_events, uploaded_rows_archive, the alert and time-check settings, batch_history, batch_process_summary, batch_lineage_ids and route_muted_batches. Every table, column and database action in the repository's type list now exists.",
+      "outcome": "Applied to this project's new Lovable Cloud database from the repository SQL (01a, 01b, 02, 03, plant_all, settings_and_drafts, 20, 30-36, staff_only_access) plus the Issue to Unload number. Pieces the repository SQL does not define were rebuilt from the app's code in sql/rebuilt/: is_staff, owner_exists, mill_process_token, mill_processes and its in-use guard, transfer_destination_rules, grain_mismatch_events, route_departure_events, uploaded_rows_archive, the alert and time-check settings, batch_history, batch_process_summary, batch_lineage_ids and route_muted_batches. Every table, column and database action in the repository's type list exists.",
       "status": "verified",
-      "next_action": ""
+      "next_action": "Check Settings and batch history once signed in: the rebuilt pieces were only called on an empty database."
     },
     {
       "capability": "records",
@@ -46,7 +46,7 @@
     {
       "capability": "external providers",
       "source": "Web Push (VAPID) via web-push npm",
-      "outcome": "Web Push code carried over; a new server key was generated for this project, so devices must enable alarm notifications again here.",
+      "outcome": "Web Push code carried over; a new server key (VAPID_KEY_SEED) was generated for this project, so devices must enable alarm notifications again here.",
       "status": "in_progress",
       "next_action": "Confirm on a real browser after publishing."
     },
@@ -74,14 +74,14 @@
     {
       "capability": "schedules",
       "source": "Vercel cron every minute -> /api/push/check-alarms",
-      "outcome": "Every-minute job mill-check-process-alarms created for this project.",
-      "status": "in_progress",
-      "next_action": "Confirm it runs against the published app."
+      "outcome": "Not created in this project yet: the every-minute alarm check is 1,440 runs a day, which is the user's decision.",
+      "status": "pending",
+      "next_action": "User confirms the every-minute alarm check; then create the job for /api/public/push/check-alarms."
     },
     {
       "capability": "secrets",
       "source": "SUPABASE_SERVICE_ROLE_KEY, VAPID_*, PUSH_CRON_SECRET",
-      "outcome": "VAPID_KEY_SEED and PUSH_CRON_SECRET generated for this project; backend keys are platform-managed. Public sign-up is off: accounts are created by the Owner.",
+      "outcome": "VAPID_KEY_SEED generated for this project. PUSH_CRON_SECRET is not set, so /api/public/push/send refuses every caller until an outside caller needs it. Public sign-up is off: accounts are created by the Owner.",
       "status": "verified",
       "next_action": ""
     },
@@ -95,7 +95,7 @@
     {
       "capability": "verification",
       "source": "",
-      "outcome": "Build, tests, database comparison against the repository's type list, and the sign-in page were checked. No signed-in screen or workflow was exercised: the first account is the Owner and belongs to the user.",
+      "outcome": "Build, the 183 tests, database comparison against the repository's type list, the rebuilt database actions on an empty database, and the sign-in page were checked. No signed-in screen or workflow was exercised: the first account is the Owner and belongs to the user.",
       "status": "in_progress",
       "next_action": "Create the Owner account, then walk through the screens."
     }
