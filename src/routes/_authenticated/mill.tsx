@@ -282,7 +282,7 @@ function MillPage() {
         </TabsList>
         <TabsContent value="issue" className="space-y-4">
           <Card className="p-4"><div className="mb-3 text-sm text-muted-foreground">{t("Select the Mill paddy silo to issue from. One issue makes one Mill Batch.")}</div><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {millSilos.map((silo) => <StorageActivityCard key={silo.id} id={String(silo.id)} name={silo.name} type="Mill Paddy Silo" quantity={Number(silo.quantity || 0)} capacity={silo.capacity} isSelected={String(selectedSourceId) === String(silo.id)} onClick={() => { setSelectedSourceId(String(silo.id)); setIssueQuantity(String(Number(silo.quantity || 0) || "")); }} activity={silo.activity_status ?? undefined} inventory={[]} viewMode="graphics" siloGraphicType="paddy_silo" />)}
+            {millSilos.map((silo) => <StorageActivityCard key={silo.id} id={String(silo.id)} name={silo.name} type="Mill Paddy Silo" quantity={Number(silo.quantity || 0)} capacity={silo.capacity} isSelected={String(selectedSourceId) === String(silo.id)} onClick={() => { setSelectedSourceId(String(silo.id)); setIssueQuantity(String(Number(silo.quantity || 0) || "")); }} activity={silo.activity_status ?? undefined} inventory={[]} viewMode="graphics" siloGraphicType="mill_paddy_silo" />)}
           </div></Card>
           {selectedSource ? (
             <Card className="space-y-4 p-4">

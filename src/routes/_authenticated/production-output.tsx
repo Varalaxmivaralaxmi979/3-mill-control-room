@@ -1340,7 +1340,7 @@ function IssueToPolisherForm({
                             setInlineError(null);
                           }}
                           viewMode="graphics"
-                          siloGraphicType="rice_silo"
+                          siloGraphicType="final_rice_silo"
                           graphicHeight="h-[140px]"
                           graphicWidth="w-[120px]"
                           processes={siloProcesses}
@@ -1753,7 +1753,7 @@ function CompletePolishingBatchForm({
                         quantity={Number(silo.quantity || 0)}
                         capacity={silo.capacity ?? null}
                         viewMode="graphics"
-                        siloGraphicType="rice_silo"
+                        siloGraphicType="final_rice_silo"
                         graphicHeight="h-[140px]"
                         graphicWidth="w-[120px]"
                       />

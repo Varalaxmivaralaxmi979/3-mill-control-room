@@ -4238,7 +4238,7 @@ function PlantPage() {
                         isSelected={isSelected}
                         onClick={isDisabledForSelection ? undefined : () => togglePaddySiloSelection(s)}
                         viewMode="graphics"
-                        siloGraphicType="paddy_silo"
+                        siloGraphicType={s.type || "paddy_silo"}
                         graphicHeight="h-[190px]"
                         graphicWidth="w-[110px]"
                         activity={s.activity_status}
@@ -5564,7 +5564,7 @@ function PlantPage() {
                                       });
                                     }}
                                     viewMode="graphics"
-                                    siloGraphicType={category === "paddy" || category === "mill_paddy" || category === "rice" || category === "final_rice" ? "paddy_silo" : category === "godown_silo" || category === "godown" ? "godown" : category === "dryer" ? "dryer" : "cooker"}
+                                    siloGraphicType={dest.type || "paddy_silo"}
                                   />
                                 );
                               });
@@ -6047,7 +6047,7 @@ function PlantPage() {
                                       });
                                     }}
                                     viewMode="graphics"
-                                    siloGraphicType={selectedCookerDestinationCategory === "paddy" || selectedCookerDestinationCategory === "mill_paddy" ? "paddy_silo" : selectedCookerDestinationCategory === "godown" ? "godown" : selectedCookerDestinationCategory === "dryer" ? "dryer" : "cooker"}
+                                    siloGraphicType={dest.type || "paddy_silo"}
                                   />
                                 );
                               })

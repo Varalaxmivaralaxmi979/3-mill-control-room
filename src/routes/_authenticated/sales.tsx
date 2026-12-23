@@ -590,7 +590,7 @@ function Sales() {
                               setRiceLot("");
                             }}
                             viewMode="graphics"
-                            siloGraphicType="rice_silo"
+                            siloGraphicType={silo.type || "rice_silo"}
                             graphicHeight="h-[140px]"
                             graphicWidth="w-[120px]"
                             loading_qty_qtl={silo.loading_qty_qtl}

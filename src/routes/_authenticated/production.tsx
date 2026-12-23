@@ -21,8 +21,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language";
 import { ton, fmtDate, sentenceCaseProcess } from "@/lib/format";
-import { buildPaddyEntries, getDerivedQty } from "@/lib/inventory";
-import { PLACE_KIND_LABELS } from "@/lib/storage-moves";
+import { getDerivedQty } from "@/lib/inventory";
+import { PLACE_KIND_LABELS, isRiceKind, placeEntries } from "@/lib/storage-moves";
+import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
+import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { isPlacePicked, placePickKinds } from "@/lib/place-picks";
 import { usePlacePick } from "@/lib/use-place-picks";
 import { sortByKey, SortDirection } from "@/lib/table-utils";
@@ -116,10 +118,10 @@ function Production() {
         loading_qty_qtl: s.loading_qty_qtl ?? null,
       },
       dryingEvents ?? [],
-      [],
-      [],
-      [],
-      [],
+      [...(riceRecords.productionRuns ?? [])],
+      [...(riceRecords.riceSales ?? [])],
+      [...(riceRecords.polishingRuns ?? [])],
+      [...(riceRecords.finalRiceDestinations ?? [])],
       issuedPaddy ?? [],
     );
     const emptySilo = Number(derivedQty || 0) <= 0;
@@ -128,14 +130,17 @@ function Production() {
       : (paddySiloProcessById.get(String(s.id)) ?? "")
           .split(/\s*,\s*/)
           .map((value) => value.trim())
-          .filter(Boolean)
+          .filter((value) => value && value !== "—")
           .map(sentenceCaseProcess);
     const siloVarieties = emptySilo
       ? []
       : (paddySiloVarietyById.get(String(s.id)) ?? "")
           .split(/\s*,\s*/)
           .map((value) => value.trim())
-          .filter(Boolean);
+          .filter((value) => value && value !== "—");
+    // A load waiting in a dryer, cooker or boiler is named by what the machine was loaded with.
+    if (!emptySilo && siloProcesses.length === 0 && s.loading_process) siloProcesses.push(sentenceCaseProcess(s.loading_process));
+    if (!emptySilo && siloVarieties.length === 0 && s.loading_variety) siloVarieties.push(String(s.loading_variety));
     return (
       <StorageActivityCard
         key={s.id}
@@ -162,7 +167,7 @@ function Production() {
         activity={s.activity_status}
         loadedAtProp={s.loaded_at}
         viewMode={siloViewMode as "boxes" | "graphics"}
-        siloGraphicType="paddy_silo"
+        siloGraphicType={s.type || "paddy_silo"}
         loading_qty_qtl={s.loading_qty_qtl}
         drying_qty={s.drying_qty}
         drying_status={s.drying_status}
@@ -261,6 +266,8 @@ function Production() {
   const issueKinds = issuePick.types;
   // A load already under way stays listed even when its place is later taken off the list.
   const loadingKinds = placePickKinds("issue_to_production");
+  // Rice silos read their lots from production and polishing records; loaded only when one is offered.
+  const riceRecords = useRiceLotRecords(issueKinds.some(isRiceKind));
   const { data: paddySilos } = useQuery({
     queryKey: ["storage-paddy-silos", issueKinds],
     queryFn: async () => {
@@ -361,7 +368,7 @@ function Production() {
     queryFn: async () => {
       const { data } = await supabase
         .from("drying_events")
-        .select("id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, created_at, unloaded_at, issued_group_key, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, owner_type, variety, paddy_intakes(lot_number)))")
+        .select("id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, created_at, unloaded_at, issued_group_key, process, variety, process_done, rice_stage, plant_batch_id, dried_plant_batch_id, cooked_plant_batch_id, paddy_issued_for_production_id, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, owner_type, variety, paddy_intakes(lot_number)))")
         .order("created_at", { ascending: false });
       return data ?? [];
     },
@@ -382,11 +389,12 @@ function Production() {
     const results = new Map<string, any[]>();
     (uniquePaddySilos ?? []).forEach((silo: any) => {
       if (!silo?.id) return;
-      const entries = buildPaddyEntries(String(silo.id), issuedPaddy ?? [], dryingEvents ?? []);
+      // Whatever kind the place is, it shows what it holds: a silo its lots, a machine its load.
+      const entries = placeEntries(silo, { ...riceRecords, issued: issuedPaddy ?? [], dryingEvents: dryingEvents ?? [] });
       results.set(String(silo.id), entries);
     });
     return results;
-  }, [uniquePaddySilos, issuedPaddy, dryingEvents]);
+  }, [uniquePaddySilos, issuedPaddy, dryingEvents, riceRecords]);
 
   const paddySiloVarietyById = useMemo(() => {
     const results = new Map<string, string>();
@@ -1310,7 +1318,15 @@ function Production() {
 
                   <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
                     {(group.allocations || []).map((s: any) => (
-                      <div key={s.id} className="rounded border border-border p-3 bg-background">
+                      <div key={s.id} className="flex gap-3 rounded border border-border p-3 bg-background">
+                        {/* The place in its own shape, filled to what it will hold once this load is in. */}
+                        <SiloDisplayGraphic
+                          id={`issue-loading-${s.id}`}
+                          type={s.type || "paddy_silo"}
+                          fill={Number(s.capacity) > 0 ? Math.min(100, Math.round(((Number(s.quantity || 0) + Number(s.loading_qty_qtl || 0)) / Number(s.capacity)) * 100)) : 0}
+                          className="h-[96px] w-[68px] shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
                         <div className="flex justify-between items-start">
                           <div className="font-mono text-sm">{s.name}</div>
                           <div className="text-sm font-mono">{ton(s.loading_qty_qtl || 0)}</div>
@@ -1326,6 +1342,8 @@ function Production() {
                                 const { error: loadingError } = await supabase.rpc("complete_silo_loading", { silo_id: s.id, expected_issue_id: s.loading_issue_id });
                                 if (loadingError) throw loadingError;
                                 toast.success(t("Marked as holding"));
+                                // The load now sits in that place: Plant, Silos and Sales read it from their own lists.
+                                qc.invalidateQueries({ refetchType: "all" });
                                 qc.invalidateQueries({ queryKey: ["paddy-silo-loading"], refetchType: "all" });
                                 qc.invalidateQueries({ queryKey: ["transfer-adjustments"] });
                                 qc.invalidateQueries({ queryKey: ["storage-paddy-silos"], refetchType: "all" });
@@ -1340,6 +1358,7 @@ function Production() {
                               }
                             }}>{t("Complete")}</Button>
                           ) : null}
+                        </div>
                         </div>
                       </div>
                     ))}

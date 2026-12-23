@@ -2718,7 +2718,7 @@ export function CookerWorkflow({
                               setBatchId(String(sourceBatchId(eligibleBatches[0]) || ""));
                             }}
                             viewMode="graphics"
-                            siloGraphicType="paddy_silo"
+                            siloGraphicType={silo.type || "paddy_silo"}
                             graphicHeight="h-[170px]"
                             graphicWidth="w-[100px]"
                             activity={silo.activity_status}
@@ -4399,15 +4399,7 @@ export function CookerWorkflow({
                                       }
                                     }}
                                     viewMode="graphics"
-                                    siloGraphicType={
-                                      isGodownKind(destination.type)
-                                        ? "godown"
-                                        : destination.type === "cooker" || destination.type === "boiler"
-                                          ? destination.type
-                                          : destination.type === "rice_silo"
-                                            ? "rice_silo"
-                                            : "paddy_silo"
-                                    }
+                                    siloGraphicType={destination.type || "paddy_silo"}
                                     graphicHeight="h-[170px]"
                                     graphicWidth="w-[100px]"
                                     activity={destination.activity_status}

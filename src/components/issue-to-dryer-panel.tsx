@@ -971,7 +971,7 @@ export function IssueToDryerPanel() {
                       processes={processes}
                       varieties={varieties}
                       viewMode="graphics"
-                      siloGraphicType="paddy_silo"
+                      siloGraphicType={silo.type || "paddy_silo"}
                     />
                   );
                 })}

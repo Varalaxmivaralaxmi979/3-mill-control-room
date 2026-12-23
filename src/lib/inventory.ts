@@ -645,7 +645,11 @@ export function buildCookerEntries(siloId: string, dryingEvents: any[] = []): In
   timeline.forEach((event: any) => {
     if (event.type === "assign") {
       queue.push({
-        item: event.paddy_issued_for_production,
+        // An arrival read without its issue still carries its own process and variety.
+        item: event.paddy_issued_for_production ?? {
+          process: event.process,
+          paddy_batches: { variety: event.variety },
+        },
         remainingQty: toNumber(event.qty),
         createdAt: event.createdAt,
         label: normalizeIssueName(

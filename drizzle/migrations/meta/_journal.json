@@ -134,6 +134,13 @@
       "when": 1798016501271,
       "tag": "0018_mill_close_visitor_access_to_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798017295063,
+      "tag": "0019_mill_issue_to_production_loads_machines",
+      "breakpoints": true
     }
   ]
 }
