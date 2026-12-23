@@ -1170,6 +1170,11 @@ function PlantPage() {
     );
   }, [activeUnloadBatchesDb, driedPlantBatches, driedBatchSources, plantBatches, dryers, paddySilos, godowns, cookers, dryerRuns, dryingEvents]);
 
+  // Drying runs whose missing batch number could not be created, with the reason.
+  const [batchNumberProblems, setBatchNumberProblems] = useState<Record<string, string>>({});
+  const [batchNumberRetry, setBatchNumberRetry] = useState(0);
+  const batchNumberInFlight = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!dryingEvents || dryingEvents.length === 0) return;
 
@@ -1184,14 +1189,35 @@ function PlantPage() {
     const missing = uniqueSessionIds.filter((sessionId) => !plantBatchNumberBySessionId.has(String(sessionId)));
     if (missing.length === 0) return;
 
-    // Fallback: ensure plant batches for any missing sessions (shouldn't be needed but as safety net)
+    // Safety net: give a batch number to any drying run that has none. A failure is kept
+    // and shown on the page, never swallowed.
     missing.forEach((sessionId) => {
+      if (batchNumberInFlight.current.has(sessionId)) return;
+      batchNumberInFlight.current.add(sessionId);
+      const settle = (problem: string | null) => {
+        batchNumberInFlight.current.delete(sessionId);
+        setBatchNumberProblems((prev) => {
+          if (problem === null) {
+            if (!(sessionId in prev)) return prev;
+            const next = { ...prev };
+            delete next[sessionId];
+            return next;
+          }
+          return prev[sessionId] === problem ? prev : { ...prev, [sessionId]: problem };
+        });
+      };
       supabase
         .rpc("ensure_plant_batch_for_session", { p_drying_session_id: sessionId })
-        .then(() => qc.invalidateQueries({ queryKey: ["plant-batches"] }))
-        .catch((err: any) => console.debug("Fallback plant batch creation failed:", err));
+        .then(
+          ({ error }: any) => {
+            if (error) return settle(error.message || "Unknown error");
+            settle(null);
+            void qc.invalidateQueries({ queryKey: ["plant-batches"] });
+          },
+          (err: any) => settle(err?.message || "Unknown error"),
+        );
     });
-  }, [dryingEvents, plantBatchNumberBySessionId]);
+  }, [dryingEvents, plantBatchNumberBySessionId, batchNumberRetry]);
 
   // Load analysis records from database
   const { data: dbAnalysisRecords } = useQuery({
@@ -3850,6 +3876,23 @@ function PlantPage() {
   return (
     <div className="max-w-6xl mx-auto">
       <PageHeader title={t("Plant")} description={t("Input batches issued to production (plant view).")} />
+      {Object.keys(batchNumberProblems).length > 0 && (
+        <div
+          role="alert"
+          data-testid="plant-batch-number-error"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          <span>
+            {t("Could not create the batch number for {count} drying run(s). They will show without a batch number until this works.", {
+              count: Object.keys(batchNumberProblems).length,
+            })}{" "}
+            {Object.values(batchNumberProblems)[0]}
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={() => setBatchNumberRetry((n) => n + 1)}>
+            {t("Try again")}
+          </Button>
+        </div>
+      )}
 
       <Tabs value={plantSection?.id ?? "view"} onValueChange={openPlantTab} className="mb-3">
         <TabsList>

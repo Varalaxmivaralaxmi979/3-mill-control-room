@@ -495,37 +495,46 @@ function Intake() {
     queryKey: ["parties"],
     queryFn: async () => (await supabase.from("parties").select("*").order("name")).data ?? [],
   });
-  const { data: storagePlaces } = useQuery({
+  // The full details are the only list shown: a trimmed list would make a busy place look free.
+  const {
+    data: storagePlaces,
+    error: storagePlacesError,
+    refetch: refetchStoragePlaces,
+    isFetching: storagePlacesFetching,
+  } = useQuery({
     queryKey: ["storage-places"],
     queryFn: async () => {
-      try {
-        const res = await supabase
-          .from("storage_places")
-          .select(
-            "id, type, name, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_started_by, loading_completed_by, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
-          )
-          .order("name");
-        if (res.error) throw res.error;
-        if (res.data && res.data.length) return res.data;
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.debug("storage-places detailed select failed:", err);
-      }
-
-      // Fallback: try a minimal select that is less likely to fail if new columns are missing
-      try {
-        const fb = await supabase
-          .from("storage_places")
-          .select("id, type, name, quantity, capacity")
-          .order("name");
-        return fb.data ?? [];
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.debug("storage-places fallback select failed:", err);
-        return [];
-      }
+      const res = await supabase
+        .from("storage_places")
+        .select(
+          "id, type, name, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_started_by, loading_completed_by, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
+        )
+        .order("name");
+      if (res.error) throw res.error;
+      return res.data ?? [];
     },
   });
+  const storagePlacesAlert = storagePlacesError ? (
+    <div
+      role="alert"
+      data-testid="intake-places-error"
+      className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+    >
+      <span>
+        {t("Could not load the places. Do not trust the list below until it loads again.")}{" "}
+        {(storagePlacesError as any)?.message}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={storagePlacesFetching}
+        onClick={() => void refetchStoragePlaces()}
+      >
+        {t("Try again")}
+      </Button>
+    </div>
+  ) : null;
   const { data: siloIssued = [] } = useQuery({
     queryKey: ["intake-silos-issued"],
     queryFn: async () =>
@@ -1468,6 +1477,7 @@ function Intake() {
             </Button>
           </div>
         </div>
+        {storagePlacesAlert}
         {unloadPlaces.length > 0 ? (
           <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
             {unloadPlaces.map((place: any) => renderUnloadPlaceCard(place))}
@@ -1715,6 +1725,7 @@ function Intake() {
         title={t("Paddy Intake")}
         description={t("Record incoming paddy — issue to unload first, then complete intake after unloading.")}
       />
+      {storagePlacesAlert}
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as "new" | "pending" | "recent")}
