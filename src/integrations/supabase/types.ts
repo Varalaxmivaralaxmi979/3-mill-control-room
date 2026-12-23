@@ -5145,12 +5145,15 @@ export type Database = {
           p_bag_size?: string
           p_batti_id?: string
           p_deduction: number
+          p_godown_plans?: Json
           p_intake_id: string
           p_lot_number?: string
           p_number_of_bags?: number
           p_paddy_silo_id?: string
           p_process?: string
+          p_purchase_rate?: number
           p_remarks?: string
+          p_set_purchase_rate?: boolean
           p_start_location_id?: string
           p_storage_image_url?: string
           p_tare: number

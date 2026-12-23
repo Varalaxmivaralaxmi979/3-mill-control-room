@@ -79,7 +79,7 @@ import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { useGodownLots } from "@/components/godown-arrival";
-import { roomLeft } from "@/lib/storage-activity";
+import { busyReason, roomLeft } from "@/lib/storage-activity";
 import { arrivalProblem, findLot, isGodown, lotVarietyMismatch, resolveLot } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { isPlacePicked } from "@/lib/place-picks";
@@ -89,6 +89,16 @@ import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { planUnload, settleUnload } from "@/lib/direct-to-plant";
 import { canonicalVariety, distinctVarieties, suggestVarieties } from "@/lib/variety-suggestions";
 
+
+/** What goes into one godown, saved by the database together with the unload completion. */
+type GodownPlan = {
+  godown_id: string;
+  lot_number: string;
+  product: string;
+  variety: string;
+  quantity: number;
+  source: string;
+};
 
 export const Route = createFileRoute("/_authenticated/intake")({
   head: () => ({ meta: [{ title: "Paddy Intake — Rice Mill Ops" }] }),
@@ -1065,24 +1075,26 @@ function Intake() {
   });
 
   const completeUnload = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (godownPlans?: GodownPlan[]) => {
       if (!pendingComplete) throw new Error(t("Select a pending unload to complete"));
       await flushTransferAdjustments();
       const tare = kgInputToStoredTon(completeForm.tare || 0);
       const deduction = kgInputToStoredTon(completeForm.deduction || 0);
-      const selectedLocationIds = [completeForm.paddy_silo_id, completeForm.batti_id].filter(
-        (id): id is string => Boolean(id),
-      );
+      const savedDestinations: any[] = Array.isArray(pendingComplete.unload_destinations)
+        ? pendingComplete.unload_destinations
+        : [];
+      // Every place the truck was split across, not only the first one.
+      const selectedLocationIds = [
+        completeForm.paddy_silo_id,
+        completeForm.batti_id,
+        ...savedDestinations.map((entry: any) => entry?.place_id),
+      ]
+        .filter(Boolean)
+        .map(String);
       const availability = await supabase.rpc("assert_storage_locations_available", {
         p_storage_place_ids: Array.from(new Set(selectedLocationIds)),
       });
       if (availability.error) throw availability.error;
-      // The rate is optional; a blank box leaves it for Pending Amounts.
-      const rateUpdate = await supabase
-        .from("paddy_intakes")
-        .update({ purchase_rate_qtl: parseRate(completeForm.purchase_rate_qtl) })
-        .eq("id", pendingComplete.id);
-      if (rateUpdate.error) throw rateUpdate.error;
       const { data: completionResult, error: completionError } = await supabase.rpc(
         "complete_paddy_intake",
         {
@@ -1100,175 +1112,15 @@ function Intake() {
           p_paddy_silo_id: completeForm.paddy_silo_id || null,
           p_start_location_id: completeForm.start_location_id || null,
           p_storage_image_url: completeForm.storage_image_url || null,
+          // The rate is optional; a blank box leaves it for Pending Amounts. It is saved
+          // with the completion, so a completion that fails changes nothing.
+          p_purchase_rate: parseRate(completeForm.purchase_rate_qtl),
+          p_set_purchase_rate: true,
+          p_godown_plans: godownPlans?.length ? godownPlans : null,
         },
       );
       if (completionError) throw completionError;
       return completionResult;
-
-      // Legacy frontend write sequence retained below for review only. The RPC above
-      // is now the sole completion path so all existing writes commit atomically.
-      /*
-      const grossTon = Number(pendingComplete.gross_weight_qtl ?? 0);
-      const physicalQty = Math.max(0, grossTon - tare);
-      const payableQty = Math.max(0, physicalQty - deduction);
-
-      const batchStatus = pendingComplete?.paddy_batches?.storage_choice === "drying" || pendingComplete?.paddy_batches?.storage_choice === "direct_production"
-        ? "in_production"
-        : "available";
-      const batchUpdates: any = {
-        net_quantity_qtl: physicalQty,
-        remaining_qtl: physicalQty,
-        status: batchStatus,
-        storage_image_url: completeForm.storage_image_url || null,
-        bag_size: completeForm.bag_size || null,
-      };
-      const { error: be } = await supabase.from("paddy_batches").update(batchUpdates).eq("id", pendingComplete.batch_id);
-      if (be) throw be;
-      // persist intake details: tare, deduction (quality deductions), lot, remarks,
-      // and the selected batti and paddy silo (if provided)
-      const intakeUpdatePayload: any = {
-        tare_weight_qtl: tare,
-        deduction_qtl: deduction,
-        net_quantity_qtl: physicalQty,
-        bag_size: completeForm.bag_size || null,
-        number_of_bags: completeForm.number_of_bags ? +completeForm.number_of_bags : null,
-        lot_number: intakeLotNumber(pendingComplete) || null,
-        remarks: completeForm.remarks || null,
-        unload_completed_at: new Date().toISOString(),
-      };
-      if (completeForm.batti_id) intakeUpdatePayload.batti_id = completeForm.batti_id;
-      const isStoredDirect = pendingComplete?.paddy_batches?.storage_choice === "stored";
-      const selectedSiloCandidate = isStoredDirect ? completeForm.paddy_silo_id : (completeForm.paddy_silo_id || completeForm.start_location_id);
-      let selectedSiloId: string | null = null;
-      if (!isStoredDirect && selectedSiloCandidate) {
-        const siloCheck = await supabase.from("storage_places").select("id").eq("id", selectedSiloCandidate).maybeSingle();
-        if (siloCheck.error) throw siloCheck.error;
-        if (!siloCheck.data) throw new Error("Selected silo is invalid. Please choose a valid storage place before saving unload.");
-        selectedSiloId = selectedSiloCandidate;
-        intakeUpdatePayload.paddy_silo_id = selectedSiloId;
-      }
-
-      let intakeUpdateResult: any;
-      try {
-        intakeUpdateResult = await supabase.from("paddy_intakes").update(intakeUpdatePayload).eq("id", pendingComplete.id);
-        if (intakeUpdateResult.error) throw intakeUpdateResult.error;
-      } catch (err: any) {
-        // If the error is due to missing optional columns (batti_id / paddy_silo_id), retry without them
-        const msg = (err && err.message) || "";
-        if (msg.includes('does not exist') && (intakeUpdatePayload.batti_id || intakeUpdatePayload.paddy_silo_id)) {
-          const fallbackPayload = { ...intakeUpdatePayload };
-          delete fallbackPayload.batti_id;
-          delete fallbackPayload.paddy_silo_id;
-          const retry = await supabase.from("paddy_intakes").update(fallbackPayload).eq("id", pendingComplete.id);
-          if (retry.error) throw retry.error;
-        } else {
-          throw err;
-        }
-      }
-
-      // If a paddy silo was selected, add the physical quantity to that silo's inventory
-      try {
-        const isStoredDirect = pendingComplete?.paddy_batches?.storage_choice === "stored";
-        const selectedSiloId = isStoredDirect ? completeForm.paddy_silo_id : (completeForm.paddy_silo_id || completeForm.start_location_id);
-        if (!isStoredDirect && selectedSiloId) {
-          const siloRes = await supabase.from("storage_places").select("quantity, capacity").eq("id", selectedSiloId).maybeSingle();
-          if (siloRes.error) throw siloRes.error;
-          const currentQty = Number(siloRes.data?.quantity ?? 0);
-          const capacity = siloRes.data?.capacity;
-          if (capacity != null && currentQty + physicalQty > Number(capacity)) {
-            throw new Error("Selected paddy silo does not have enough remaining capacity to accept this unload");
-          }
-          const newQty = currentQty + physicalQty;
-          const { error: updateSiloError } = await supabase.from("storage_places").update({
-            quantity: newQty,
-            activity_status: "holding",
-            loaded_at: new Date().toISOString(),
-            loading_qty_qtl: null,
-            loading_started_at: null,
-            loading_batti_id: null,
-          }).eq("id", selectedSiloId);
-          if (updateSiloError) throw updateSiloError;
-        }
-      } catch (err) {
-        console.error("Failed to update silo quantity:", err);
-        try { toast.error((err as any)?.message || "Failed to update silo inventory"); } catch(e){}
-      }
-
-      // If this intake was marked as Direct to Production (storage_choice === 'drying' or 'direct_production'),
-      // auto-issue the freshly unloaded quantity to the Production Manager as an
-      // input batch (paddy_issued_for_production). This mirrors the manual
-      // 'Issue to Production Manager' flow but for the single batch.
-      try {
-        const batchStorageChoice = pendingComplete?.paddy_batches?.storage_choice;
-        if (batchStorageChoice === "drying" || batchStorageChoice === "direct_production") {
-          // get next auto-generated input batch name
-          const { data: nextName, error: nextNameError } = await supabase.rpc("get_next_input_batch_name");
-          if (nextNameError) throw nextNameError;
-          const batchIssueName = typeof nextName === "string" && nextName.trim() ? nextName.trim() : "INPUT BATCH 1";
-
-          // get current user email
-          const { data: authUser, error: authError } = await supabase.auth.getUser();
-          if (authError) throw authError;
-          const currentEmail = authUser?.data?.user?.email ?? null;
-
-          // update the paddy_batches remaining/status to reflect issuance
-          const issuedQty = physicalQty;
-          const { error: updateError } = await supabase.from("paddy_batches").update({
-            remaining_qtl: Math.max(0, (batchUpdates.remaining_qtl || 0) - issuedQty),
-            status: "in_production",
-          }).eq("id", pendingComplete.batch_id);
-          if (updateError) throw updateError;
-
-          const { data: created, error: issueError } = await supabase.from("paddy_issued_for_production").insert({
-            batch_id: pendingComplete.batch_id,
-            issued_qty: issuedQty,
-            issued_date: new Date().toISOString(),
-            issue_name: batchIssueName,
-            issued_by_email: currentEmail,
-            issued_at: new Date().toISOString(),
-            process: completeForm.process || defaultProcessKey(processes),
-            auto_issued: true,
-          }).select("id").single();
-          if (issueError) throw issueError;
-
-          const issuedId = created?.id ?? null;
-
-          if (completeForm.paddy_silo_id && !isStoredDirect) {
-            const now = new Date().toISOString();
-            const { error: eventError } = await supabase.from("drying_events").insert({
-              dryer_id: null,
-              paddy_silo_id: null,
-              unload_silo_id: completeForm.paddy_silo_id,
-              qty: physicalQty,
-              status: "issued_to_production",
-              created_at: now,
-              paddy_issued_for_production_id: issuedId,
-            });
-            if (eventError) throw eventError;
-          }
-
-          if (issuedId) {
-            const { error: recordError } = await supabase.rpc("record_input_batch_event", {
-              paddy_issued_id: issuedId,
-              action: "issued_to_production",
-              summary: `Issued to production: ${pendingComplete.paddy_batches?.batch_number} — ${ton(issuedQty)}`,
-              details: {
-                issue_name: batchIssueName,
-                issued_qty: issuedQty,
-                batch_id: pendingComplete.batch_id,
-                batch_number: pendingComplete.paddy_batches?.batch_number,
-              },
-            });
-            if (recordError) throw recordError;
-          }
-        }
-      } catch (err) {
-        // Don't block the unload completion UI if auto-issue fails; surface an error toast.
-        console.error("auto-issue to production failed:", err);
-        try { toast.error((err as any)?.message || "Auto-issue to production failed"); } catch(e){}
-      }
-      return pendingComplete;
-      */
     },
     onSuccess: () => {
       toast.success(t("Unload completed and intake updated"));
@@ -1405,118 +1257,55 @@ function Intake() {
         intakeUpdatePayload.lot_number = payload.lotNumber.trim() || null;
       if (payload.battiId) intakeUpdatePayload.batti_id = payload.battiId;
       if (payload.paddySiloId) intakeUpdatePayload.paddy_silo_id = payload.paddySiloId;
-      // Try updating; if DB lacks columns, retry without optional columns
-      try {
-        const res = await supabase
-          .from("paddy_intakes")
-          .update(intakeUpdatePayload)
-          .eq("id", payload.intakeId)
-          .select(
-            "*, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, id)",
-          );
-        if (res.error) throw res.error;
-        const intake = res.data?.[0] ?? null;
-        if (!intake?.batch_id) throw new Error(t("Intake batch was not found"));
-        if (requiresProcess) {
-          const { error: batchProcessError } = await supabase
-            .from("paddy_batches")
-            .update({ process })
-            .eq("id", intake.batch_id);
-          if (batchProcessError) throw batchProcessError;
-        }
-        if (payload.locationId) {
-          const { error: locationError } = await supabase
-            .from("storage_places")
-            .update({
-              activity_status: "loading",
-              loading_started_at: startedAt,
-              loading_qty_qtl: Number(intake?.gross_weight_qtl ?? 0),
-              loading_batti_id: payload.battiId || null,
-              ...(requiresProcess ? { loading_process: process } : {}),
-              loading_variety: intake?.paddy_batches?.variety || null,
-            })
-            .eq("id", payload.locationId);
-          if (locationError) throw locationError;
-        }
-        if (payload.locationId && intake?.batch_id) {
-          const placeRes = await supabase
-            .from("storage_places")
-            .select("name")
-            .eq("id", payload.locationId)
-            .maybeSingle();
-          if (placeRes.error) throw placeRes.error;
-          const locationName = placeRes.data?.name || null;
-          if (locationName) {
-            const { error: batchUpdateError } = await supabase
-              .from("paddy_batches")
-              .update({ location: locationName })
-              .eq("id", intake.batch_id);
-            if (batchUpdateError) throw batchUpdateError;
-            if (intake.paddy_batches) intake.paddy_batches.location = locationName;
-          }
-        }
-        return intake;
-      } catch (err: any) {
-        const msg = (err && err.message) || "";
-        if (
-          msg.includes("does not exist") &&
-          (intakeUpdatePayload.batti_id || intakeUpdatePayload.paddy_silo_id)
-        ) {
-          const fallback = { ...intakeUpdatePayload };
-          delete fallback.batti_id;
-          delete fallback.paddy_silo_id;
-          const retry = await supabase
-            .from("paddy_intakes")
-            .update(fallback)
-            .eq("id", payload.intakeId)
-            .select(
-              "*, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, id)",
-            );
-          if (retry.error) throw retry.error;
-          const intake = retry.data?.[0] ?? null;
-          if (!intake?.batch_id) throw new Error(t("Intake batch was not found"));
-          if (requiresProcess) {
-            const { error: batchProcessError } = await supabase
-              .from("paddy_batches")
-              .update({ process })
-              .eq("id", intake.batch_id);
-            if (batchProcessError) throw batchProcessError;
-          }
-          if (payload.locationId) {
-            const { error: locationError } = await supabase
-              .from("storage_places")
-              .update({
-                activity_status: "loading",
-                loading_started_at: startedAt,
-                loading_qty_qtl: Number(intake?.gross_weight_qtl ?? 0),
-                loading_batti_id: payload.battiId || null,
-                ...(requiresProcess ? { loading_process: process } : {}),
-                loading_variety: intake?.paddy_batches?.variety || null,
-              })
-              .eq("id", payload.locationId);
-            if (locationError) throw locationError;
-          }
-          if (payload.locationId && intake?.batch_id) {
-            const placeRes = await supabase
-              .from("storage_places")
-              .select("name")
-              .eq("id", payload.locationId)
-              .maybeSingle();
-            if (placeRes.error) throw placeRes.error;
-            const locationName = placeRes.data?.name || null;
-            if (locationName) {
-              const { error: batchUpdateError } = await supabase
-                .from("paddy_batches")
-                .update({ location: locationName })
-                .eq("id", intake.batch_id);
-              if (batchUpdateError) throw batchUpdateError;
-              if (intake.paddy_batches) intake.paddy_batches.location = locationName;
-            }
-          }
-          return intake;
-        }
-        throw err;
+      const res = await supabase
+        .from("paddy_intakes")
+        .update(intakeUpdatePayload)
+        .eq("id", payload.intakeId)
+        .select(
+          "*, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, id)",
+        );
+      if (res.error) throw res.error;
+      const intake = res.data?.[0] ?? null;
+      if (!intake?.batch_id) throw new Error(t("Intake batch was not found"));
+      if (requiresProcess) {
+        const { error: batchProcessError } = await supabase
+          .from("paddy_batches")
+          .update({ process })
+          .eq("id", intake.batch_id);
+        if (batchProcessError) throw batchProcessError;
       }
+      if (payload.locationId) {
+        const { error: locationError } = await supabase
+          .from("storage_places")
+          .update({
+            activity_status: "loading",
+            loading_started_at: startedAt,
+            loading_qty_qtl: Number(intake?.gross_weight_qtl ?? 0),
+            loading_batti_id: payload.battiId || null,
+            ...(requiresProcess ? { loading_process: process } : {}),
+            loading_variety: intake?.paddy_batches?.variety || null,
+          })
+          .eq("id", payload.locationId);
+        if (locationError) throw locationError;
+      }
+      if (payload.locationId && intake?.batch_id) {
+        const placeRes = await supabase
+          .from("storage_places")
+          .select("name")
+          .eq("id", payload.locationId)
+          .maybeSingle();
+        if (placeRes.error) throw placeRes.error;
+        const locationName = placeRes.data?.name || null;
+        if (locationName) {
+          const { error: batchUpdateError } = await supabase
+            .from("paddy_batches")
+            .update({ location: locationName })
+            .eq("id", intake.batch_id);
+          if (batchUpdateError) throw batchUpdateError;
+          if (intake.paddy_batches) intake.paddy_batches.location = locationName;
+        }
+      }
+      return intake;
     },
     onSuccess: (data, variables) => {
       toast.success(t("Unloading started"));
@@ -1610,7 +1399,7 @@ function Intake() {
     if (!empty && processes.length === 0 && s.loading_process)
       processes.push(sentenceCaseProcess(s.loading_process));
     if (!empty && varieties.length === 0 && s.loading_variety) varieties.push(String(s.loading_variety));
-    const busy = ["loading", "unloading"].includes(String(s.activity_status ?? "").trim().toLowerCase());
+    const busy = Boolean(busyReason({ activity: s.activity_status, dryingStatus: s.drying_status }));
     const position = unloadOrder.indexOf(id);
     return (
       <StorageActivityCard
@@ -1866,7 +1655,7 @@ function Intake() {
     const lot = intakeLotNumber(intake);
     const godowns = lot ? intakeGodowns(intake) : [];
     if (godowns.length === 0) {
-      completeUnload.mutate();
+      completeUnload.mutate(undefined);
       return;
     }
     const variety = String(intake?.paddy_batches?.variety ?? "").trim();
@@ -1896,23 +1685,19 @@ function Intake() {
           Number(intake?.gross_weight_qtl || 0) - kgInputToStoredTon(completeForm.tare || 0),
         );
         const saved: any[] = Array.isArray(intake?.unload_destinations) ? intake.unload_destinations : [];
-        for (const godown of godowns) {
+        // Saved by the database together with the completion, so a failure leaves none behind.
+        const plans: GodownPlan[] = godowns.map((godown: any) => {
           const planned = saved.find((entry: any) => String(entry.place_id) === String(godown.id));
-          const { error } = await supabase.rpc("plan_godown_arrival", {
-            p_godown_id: godown.id,
-            p_lot_number: lot,
-            p_product: "paddy",
-            p_variety: variety,
-            p_quantity: godowns.length === 1 ? physical : Number(planned?.quantity ?? physical),
-            p_paddy_batch_id: intake?.batch_id ?? null,
-            p_source: "Truck intake",
-          });
-          if (error) {
-            toast.error(error.message);
-            return false;
-          }
-        }
-        await completeUnload.mutateAsync();
+          return {
+            godown_id: String(godown.id),
+            lot_number: lot,
+            product: "paddy",
+            variety,
+            quantity: godowns.length === 1 ? physical : Number(planned?.quantity ?? physical),
+            source: "Truck intake",
+          };
+        });
+        await completeUnload.mutateAsync(plans);
         return true;
       },
     );
@@ -1920,7 +1705,7 @@ function Intake() {
 
   const confirmLotWarning = () => {
     setShowLotWarningDialog(false);
-    completeUnload.mutate();
+    completeUnload.mutate(undefined);
   };
 
   return (
