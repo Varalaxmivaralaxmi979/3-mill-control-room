@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMillBatchName, millProcessParts, storePlan } from "@/lib/mill-batches";
+import { isMillBatchName, limitToRoom, millProcessParts, storePlan, storeRoomProblem } from "@/lib/mill-batches";
 import { allowedDestinations, resolveTransferRules } from "@/lib/transfer-rules";
 
 const places = [
@@ -111,5 +111,28 @@ describe("Mill Batches in storage", () => {
       { dryingEvents: dryingEvents.filter((event) => event.id !== "e") },
     );
     expect(afterFirst.map((entry) => [entry.sourceLabel, entry.quantity])).toEqual([["Cooking Batch 92", 10]]);
+  });
+});
+
+describe("Rice stored from the mill stops at the room left", () => {
+  it("cuts a typed quantity back to the room left in the place", () => {
+    expect(limitToRoom("30", 12.5)).toBe("12.5");
+    expect(limitToRoom("12.5", 12.5)).toBe("12.5");
+    expect(limitToRoom("8", 12.5)).toBe("8");
+    expect(limitToRoom("30", 0)).toBe("0");
+  });
+
+  it("leaves the quantity alone when the place has no capacity set or nothing is typed", () => {
+    expect(limitToRoom("30", null)).toBe("30");
+    expect(limitToRoom("", 5)).toBe("");
+  });
+
+  it("names the first place whose share is more than its room", () => {
+    const rows = [
+      { place_id: "r1", quantity: 10 },
+      { place_id: "r2", quantity: 9 },
+    ];
+    expect(storeRoomProblem(rows, { r1: 10, r2: 4 })).toEqual({ place_id: "r2", room: 4 });
+    expect(storeRoomProblem(rows, { r1: 10, r2: null })).toBeNull();
   });
 });

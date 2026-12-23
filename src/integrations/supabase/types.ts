@@ -5157,12 +5157,10 @@ export type Database = {
         }
         Returns: Json
       }
-      complete_silo_loading:
-        | { Args: { silo_id: string }; Returns: undefined }
-        | {
-            Args: { expected_issue_id?: string; silo_id: string }
-            Returns: undefined
-          }
+      complete_silo_loading: {
+        Args: { expected_issue_id?: string; silo_id: string }
+        Returns: undefined
+      }
       complete_unload_batch: {
         Args: { p_active_batch_id: string }
         Returns: boolean

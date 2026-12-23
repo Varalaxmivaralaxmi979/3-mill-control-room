@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useProcesses } from "@/lib/use-processes";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { supabase } from "@/lib/db";
@@ -20,12 +20,14 @@ import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch
 import { QuickFillChips } from "@/components/quick-fill-chips";
 import { useLanguage } from "@/lib/language";
 import { getIntlLocale } from "@/lib/language-settings";
-import { MILL_SOURCE, storePlan, type StoreDestination, type StoreRow } from "@/lib/mill-batches";
+import { MILL_SOURCE, limitToRoom, storePlan, storeRoomProblem, type StoreDestination, type StoreRow } from "@/lib/mill-batches";
 import { PLACE_KIND_LABELS, placeEntries, storageEntries, storageMoveLots } from "@/lib/storage-moves";
 import { DESTINATION_TYPES, allowedDestinations } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
-import { roomLeft } from "@/lib/storage-activity";
+import { busyReason, roomLeft } from "@/lib/storage-activity";
+import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { isGodown } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
 
@@ -34,7 +36,48 @@ export const Route = createFileRoute("/_authenticated/mill")({
   component: MillPage,
 });
 
-type Place = { id: string; name: string; type: string; quantity: number | null; capacity: number | null; activity_status?: string | null };
+type Place = {
+  id: string;
+  name: string;
+  type: string;
+  quantity: number | null;
+  capacity: number | null;
+  activity_status?: string | null;
+  loading_started_at?: string | null;
+  loaded_at?: string | null;
+  loading_qty_qtl?: number | null;
+  loading_process?: string | null;
+  loading_variety?: string | null;
+  drying_status?: string | null;
+  drying_qty?: number | null;
+  unloading_qty?: number | null;
+  unloading_started_at?: string | null;
+};
+
+// What a place card needs to show what is happening in the place right now.
+const PLACE_COLUMNS =
+  "id,name,type,quantity,capacity,activity_status,loading_started_at,loaded_at,loading_qty_qtl,loading_process,loading_variety,drying_status,drying_qty,unloading_qty,unloading_started_at";
+
+/** The godowns among the places chosen for the rice of one Mill Batch, as arrivals to declare. */
+function millGodownEntries(
+  transfer: MillTransfer,
+  rows: readonly StoreDestination[],
+  places: readonly Place[],
+): GodownArrivalEntry[] {
+  return rows.flatMap((row) => {
+    const place = places.find((entry) => String(entry.id) === row.place_id);
+    if (!place || !isGodown(place.type)) return [];
+    return [
+      {
+        key: `mill|${transfer.id}|${place.id}`,
+        godown: { id: String(place.id), name: place.name },
+        product: "rice" as const,
+        variety: transfer.variety,
+        quantity: row.quantity,
+      },
+    ];
+  });
+}
 
 type MillTransfer = {
   id: string;
@@ -66,9 +109,30 @@ function MillPage() {
   const { data: places = [] } = useQuery<Place[]>({
     queryKey: ["mill-places"],
     queryFn: async () =>
-      (await supabase.from("storage_places").select("id,name,type,quantity,capacity,activity_status").order("name")).data ?? [],
+      (await supabase.from("storage_places").select(PLACE_COLUMNS).order("name")).data ?? [],
     refetchInterval: 5000,
   });
+  // Places held by another move, so they are not offered for the rice.
+  const { data: locks = [] } = useQuery<Array<{ storage_place_id: string; workflow_type: string | null }>>({
+    queryKey: ["mill-place-locks"],
+    queryFn: async () =>
+      (await supabase.from("storage_location_locks").select("storage_place_id, workflow_type")).data ?? [],
+    refetchInterval: 5000,
+  });
+  const busyBy = useMemo(() => {
+    const held = new Map(locks.map((lock) => [String(lock.storage_place_id), String(lock.workflow_type || "another move")]));
+    const reasons: Record<string, string> = {};
+    for (const place of places) {
+      const reason = busyReason({
+        activity: place.activity_status ?? null,
+        dryingStatus: place.drying_status ?? null,
+        lockWorkflow: held.get(String(place.id)) ?? null,
+      });
+      if (reason) reasons[String(place.id)] = reason;
+    }
+    return reasons;
+  }, [locks, places]);
+  const godownArrivals = useGodownArrivals();
   // The same records, under the same keys, as the Silos screen reads for what a place holds.
   const { data: dryingEvents = [] } = useQuery({
     queryKey: ["silos-drying-events"],
@@ -127,6 +191,7 @@ function MillPage() {
   const refresh = () => {
     for (const key of [
       "mill-places",
+      "mill-place-locks",
       "mill-transfers",
       "mill-batch-report",
       "silos-drying-events",
@@ -171,8 +236,15 @@ function MillPage() {
   const storeRice = (transfer: MillTransfer, rows: StoreDestination[]) => {
     const main = [...(transfer.mill_batch_sources ?? [])].sort((a, b) => Number(b.quantity) - Number(a.quantity))[0];
     const stored = rows.reduce((sum, row) => sum + row.quantity, 0);
+    // Rice going into a godown names its product, lot and variety first.
+    const godownEntries = millGodownEntries(transfer, rows, places);
+    const godownProblem = godownArrivals.problem(godownEntries);
+    if (godownProblem) {
+      toast.error(godownProblem);
+      return;
+    }
     return mismatch.run(
-      {
+      godownArrivals.guard({
         movement: "Mill to Storage",
         incoming: [
           {
@@ -190,8 +262,17 @@ function MillPage() {
             inside: place ? lotsFromInventory(placeEntries(place, records)) : [],
           };
         }),
+      }, godownEntries),
+      async () => {
+        try {
+          await godownArrivals.plan(godownEntries, `Mill ${transfer.batch_number}`);
+        } catch (error: any) {
+          toast.error(error?.message || t("The godown lot could not be saved"));
+          return;
+        }
+        await completeTransfer.mutateAsync({ transferId: transfer.id, rows });
+        godownArrivals.clear();
       },
-      () => completeTransfer.mutateAsync({ transferId: transfer.id, rows }),
     );
   };
 
@@ -264,6 +345,10 @@ function MillPage() {
           <StoreRice
             transfer={transfer}
             places={destinations}
+            busyBy={busyBy}
+            godownFields={(rows) => millGodownEntries(transfer, rows, places).map((entry) => (
+              <div key={entry.key}>{godownArrivals.fields(entry)}</div>
+            ))}
             busy={completeTransfer.isPending}
             onStore={(rows) => storeRice(transfer, rows)}
           />
@@ -283,7 +368,7 @@ function MillPage() {
         </TabsList>
         <TabsContent value="issue" className="space-y-4">
           <Card className="p-4"><div className="mb-3 text-sm text-muted-foreground">{t("Select the Mill paddy silo to issue from. One issue makes one Mill Batch.")}</div><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {millSilos.map((silo) => <StorageActivityCard key={silo.id} id={String(silo.id)} name={silo.name} type="Mill Paddy Silo" quantity={Number(silo.quantity || 0)} capacity={silo.capacity} isSelected={String(selectedSourceId) === String(silo.id)} onClick={() => { setSelectedSourceId(String(silo.id)); setIssueQuantity(String(Number(silo.quantity || 0) || "")); }} activity={silo.activity_status ?? undefined} inventory={[]} viewMode="graphics" siloGraphicType="mill_paddy_silo" />)}
+            {millSilos.map((silo) => <StorageActivityCard key={silo.id} id={String(silo.id)} name={silo.name} type="Mill Paddy Silo" quantity={Number(silo.quantity || 0)} capacity={silo.capacity} isSelected={String(selectedSourceId) === String(silo.id)} onClick={() => { setSelectedSourceId(String(silo.id)); setIssueQuantity(String(Number(silo.quantity || 0) || "")); }} activity={silo.activity_status ?? undefined} loadedAtProp={silo.loaded_at ?? null} loading_qty_qtl={silo.loading_qty_qtl ?? null} loading_process={silo.loading_process ?? null} loading_variety={silo.loading_variety ?? null} loading_started_at={silo.loading_started_at ?? null} drying_status={silo.drying_status ?? null} drying_qty={silo.drying_qty ?? null} unloading_qty={silo.unloading_qty ?? null} unloading_started_at={silo.unloading_started_at ?? null} inventory={storageEntries(silo, records)} viewMode="graphics" siloGraphicType="mill_paddy_silo" />)}
           </div></Card>
           {selectedSource ? (
             <Card className="space-y-4 p-4">
@@ -326,11 +411,17 @@ function MillPage() {
 function StoreRice({
   transfer,
   places,
+  busyBy,
+  godownFields,
   busy,
   onStore,
 }: {
   transfer: MillTransfer;
   places: Place[];
+  /** Why a place cannot be chosen right now, by place id. */
+  busyBy: Record<string, string>;
+  /** The product, lot and variety boxes for the godowns among the places chosen. */
+  godownFields: (rows: StoreDestination[]) => ReactNode;
   busy: boolean;
   onStore: (rows: StoreDestination[]) => unknown;
 }) {
@@ -339,8 +430,26 @@ function StoreRice({
   const [rows, setRows] = useState<StoreRow[]>([{ placeId: "", quantity: String(issued) }]);
   const plan = storePlan(rows, issued);
   const picked = rows.map((row) => row.placeId).filter(Boolean);
+  const roomOf = (placeId: string) => roomLeft(places.find((place) => String(place.id) === placeId));
+  // A quantity never goes above the room left in the place it is for.
   const setRow = (index: number, next: Partial<StoreRow>) =>
-    setRows((current) => current.map((row, at) => (at === index ? { ...row, ...next } : row)));
+    setRows((current) =>
+      current.map((row, at) => {
+        if (at !== index) return row;
+        const merged = { ...row, ...next };
+        return { ...merged, quantity: limitToRoom(merged.quantity, merged.placeId ? roomOf(merged.placeId) : null) };
+      }),
+    );
+  const rooms = Object.fromEntries(plan.destinations.map((row) => [row.place_id, roomOf(row.place_id)]));
+  const overfull = plan.error ? null : storeRoomProblem(plan.destinations, rooms);
+  const busyPicked = plan.destinations.find((row) => busyBy[row.place_id]);
+  const blocked = plan.error
+    ? t(plan.error)
+    : busyPicked
+      ? `${places.find((place) => String(place.id) === busyPicked.place_id)?.name ?? "—"} ${t("is busy")}: ${t(busyBy[busyPicked.place_id] ?? "")}`
+      : overfull
+        ? `${places.find((place) => String(place.id) === overfull.place_id)?.name ?? "—"}: ${t("room left")} ${overfull.room} ${t("ton")}`
+        : null;
 
   return (
     <div className="mt-4 space-y-3 rounded-md border border-border p-3">
@@ -352,8 +461,9 @@ function StoreRice({
       ) : null}
       {rows.map((row, index) => {
         const options = places.filter((place) => place.id === row.placeId || !picked.includes(String(place.id)));
+        const room = row.placeId ? roomOf(row.placeId) : null;
         return (
-          <div key={index} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-end gap-2">
+          <div key={index} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-start gap-2">
             <div className="min-w-0 space-y-1">
               <Label htmlFor={`mill-place-${transfer.id}-${index}`}>{t("Place")} {rows.length > 1 ? index + 1 : ""}</Label>
               <Select value={row.placeId} onValueChange={(value) => setRow(index, { placeId: value })}>
@@ -362,8 +472,13 @@ function StoreRice({
                 </SelectTrigger>
                 <SelectContent>
                   {options.map((place) => (
-                    <SelectItem key={place.id} value={String(place.id)}>
+                    <SelectItem key={place.id} value={String(place.id)} disabled={Boolean(busyBy[String(place.id)])}>
                       {place.name} ({t(PLACE_KIND_LABELS[place.type] ?? place.type)})
+                      {busyBy[String(place.id)]
+                        ? ` — ${t("Busy")}: ${t(busyBy[String(place.id)] ?? "")}`
+                        : roomLeft(place) == null
+                          ? ""
+                          : ` — ${t("room left")} ${Number((roomLeft(place) ?? 0).toFixed(3))} ${t("ton")}`}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -376,16 +491,23 @@ function StoreRice({
                 type="number"
                 inputMode="decimal"
                 min={0}
+                {...(room == null ? {} : { max: room })}
                 step="any"
                 value={row.quantity}
                 onChange={(event) => setRow(index, { quantity: event.target.value })}
               />
+              {room == null ? null : (
+                <p className="text-xs text-muted-foreground" data-testid={`mill-room-${transfer.id}-${index}`}>
+                  {t("Room left")}: {Number(room.toFixed(3))} {t("ton")}
+                </p>
+              )}
             </div>
             {rows.length > 1 ? (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="mt-6"
                 aria-label={t("Remove this place")}
                 onClick={() => setRows((current) => current.filter((_, at) => at !== index))}
               >
@@ -412,7 +534,8 @@ function StoreRice({
           {t("Rice to store")}: {plan.stored} {t("ton")} · {t("went into the mill")}: {issued} {t("ton")}
         </div>
       </div>
-      {plan.error && picked.length > 0 ? <p className="text-sm text-destructive">{t(plan.error)}</p> : null}
+      {blocked && picked.length > 0 ? <p className="text-sm text-destructive">{blocked}</p> : null}
+      {plan.error ? null : godownFields(plan.destinations)}
       <ActiveTransferAdjustments
         workflow="mill"
         workflowId={transfer.id}
@@ -434,7 +557,7 @@ function StoreRice({
           }
           onStore(plan.destinations);
         }}
-        disabled={busy || plan.error !== null}
+        disabled={busy || blocked !== null}
       >
         {t("STORE RICE")}
       </Button>

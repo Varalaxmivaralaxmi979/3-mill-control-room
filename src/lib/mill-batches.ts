@@ -45,3 +45,23 @@ export function storePlan(rows: readonly StoreRow[], issued: number): StorePlan 
             : null;
   return { destinations, stored, error };
 }
+
+/** The most rice a place can take, as typed: a quantity above the room left is cut back to it. */
+export function limitToRoom(quantity: string, room: number | null | undefined): string {
+  if (room == null || quantity.trim() === "") return quantity;
+  const typed = Number(quantity);
+  if (!Number.isFinite(typed) || typed <= room + 0.0001) return quantity;
+  return String(Number(Math.max(0, room).toFixed(3)));
+}
+
+/** The first chosen place whose share is more than the room it has left, or null when all fit. */
+export function storeRoomProblem(
+  destinations: readonly StoreDestination[],
+  rooms: Readonly<Record<string, number | null | undefined>>,
+): { place_id: string; room: number } | null {
+  for (const row of destinations) {
+    const room = rooms[row.place_id];
+    if (room != null && row.quantity > room + 0.0001) return { place_id: row.place_id, room: Number(room.toFixed(3)) };
+  }
+  return null;
+}
