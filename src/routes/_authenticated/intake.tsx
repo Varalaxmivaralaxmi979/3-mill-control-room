@@ -2230,6 +2230,7 @@ function Intake() {
                 const isOpen = pendingComplete?.id === item.id;
                 const isStarted = Boolean(item.unload_started_at);
                 const isStoredDirect = item.paddy_batches?.storage_choice === "stored";
+                const withLot = usesLotNumber(pendingComplete?.id === item.id ? pendingComplete : item);
                 const hasStartInfo = Boolean(item.batti_id && item.paddy_silo_id);
                 const openItem = () => {
                   if (pendingComplete?.id === item.id) {
@@ -2543,9 +2544,11 @@ function Intake() {
                           // Stored Directly: show compact unload form matching provided UI
                           <>
                             {!isStoredDirect && renderUnloadLoading(pendingComplete ?? item)}
-                            <div className="grid sm:grid-cols-2 gap-3">
-                              {usesLotNumber(pendingComplete ?? item) && (
-                              <div className="space-y-2">
+                            {/* With a lot number the form keeps its two-column rows; without one
+                                (Direct to Plant) the rows are bags, weights, then deduction. */}
+                            <div className="grid sm:grid-cols-6 gap-3">
+                              {withLot && (
+                              <div className="space-y-2 sm:col-span-3">
                                 <div className="flex min-h-7 items-center justify-between gap-2">
 <Label className="shrink-0 whitespace-nowrap">{t("Lot Number")}</Label>
 {renderLotChips(false)}
@@ -2559,7 +2562,7 @@ function Intake() {
                                 />
                               </div>
                               )}
-                              <div className="space-y-2">
+                              <div className="space-y-2 sm:col-span-3">
                                 <div className="flex min-h-7 items-center justify-between gap-2">
                                   <Label className="shrink-0 whitespace-nowrap">{t("Bag Size")}</Label>
                                   <TextChips
@@ -2611,11 +2614,10 @@ function Intake() {
                                   )}
                                 </div>
                               </div>
-                            </div>
-
-                            <div className="grid sm:grid-cols-2 gap-3 mt-3">
-                              <div className="space-y-2">
-                                <Label>{t("Number of Bags")}</Label>
+                              <div className="space-y-2 sm:col-span-3">
+                                <div className="flex min-h-7 items-center">
+                                  <Label>{t("Number of Bags")}</Label>
+                                </div>
                                 <Input
                                   type="number"
                                   step="1"
@@ -2628,7 +2630,7 @@ function Intake() {
                                   }
                                 />
                               </div>
-                              <div className="space-y-2">
+                              <div className="space-y-2 sm:col-span-3">
                                 <Label>{t("Tare Weight (kg)")}</Label>
                                 <Input
                                   type="number"
@@ -2662,20 +2664,16 @@ function Intake() {
                                 />
                                 <KgTonPair value={completeForm.tare} label={t("Equivalent ton")} />
                               </div>
-                            </div>
-
-                            <div className="space-y-2 mt-3">
-                              <Label>{t("Net Quantity (kg)")}</Label>
+                              <div className={withLot ? "space-y-2 sm:col-span-6" : "space-y-2 sm:col-span-3"}>
+                                <Label>{t("Net Quantity (kg)")}</Label>
                               <div className="h-10 rounded-md border bg-muted px-3 flex items-center font-mono tabular-nums">
                                 {Number(pendingPhysicalKg).toLocaleString(getIntlLocale(), {
                                   maximumFractionDigits: 2,
                                 })}{" "}
                                 {t("kg")}</div>
                               <KgTonPair value={pendingPhysicalKg} label={t("Equivalent ton")} />
-                            </div>
-
-                            <div className="grid sm:grid-cols-2 gap-3 mt-2">
-                              <div className="space-y-2">
+                              </div>
+                              <div className={withLot ? "space-y-2 sm:col-span-3" : "space-y-2 sm:col-span-2"}>
                                 <Label>{t("Deduction %")}</Label>
                                 <Input
                                   type="number"
@@ -2694,7 +2692,7 @@ function Intake() {
                                   }}
                                 />
                               </div>
-                              <div className="space-y-2">
+                              <div className={withLot ? "space-y-2 sm:col-span-3" : "space-y-2 sm:col-span-2"}>
                                 <Label>{t("Deduction Qty (kg)")}</Label>
                                 <Input
                                   type="number"
@@ -2716,8 +2714,22 @@ function Intake() {
                                     });
                                   }}
                                 />
-                                <KgTonPair value={completeForm.deduction} label={t("Equivalent ton")} />
+                                {withLot && (
+                                  <KgTonPair value={completeForm.deduction} label={t("Equivalent ton")} />
+                                )}
                               </div>
+                              {!withLot && (
+                                <div className="space-y-2 sm:col-span-2">
+                                  <Label>{t("Deduction Qty (ton)")}</Label>
+                                  <div className="h-10 rounded-md border bg-muted px-3 flex items-center font-mono tabular-nums">
+                                    {kgInputToStoredTon(Number(completeForm.deduction || 0)).toLocaleString(
+                                      getIntlLocale(),
+                                      { maximumFractionDigits: 3 },
+                                    )}{" "}
+                                    {t("ton")}
+                                  </div>
+                                </div>
+                              )}
                             </div>
 
                             <div className="space-y-2 mt-2">
