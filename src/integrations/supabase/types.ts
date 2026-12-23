@@ -5579,6 +5579,14 @@ export type Database = {
         Args: { p_rows: Json; p_workflow: string; p_workflow_id: string }
         Returns: number
       }
+      start_cooker_unload: {
+        Args: {
+          p_allocations: Json
+          p_cooker_operation_id: string
+          p_godown_plans?: Json
+        }
+        Returns: boolean
+      }
       start_cooking:
         | { Args: { p_cooker_operation_id: string }; Returns: boolean }
         | {
@@ -5626,6 +5634,10 @@ export type Database = {
             Args: { p_dryer_id: string; p_target_duration_seconds?: number }
             Returns: string
           }
+      start_dryer_unloads: {
+        Args: { p_batches: Json; p_godown_plans?: Json }
+        Returns: string[]
+      }
       start_drying_batch: {
         Args: {
           p_dryer_ids: string[]

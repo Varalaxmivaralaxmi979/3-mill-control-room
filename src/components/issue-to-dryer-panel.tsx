@@ -570,9 +570,9 @@ export function IssueToDryerPanel() {
         p_dryer_ids: selectedDryers.map((item) => item.id),
         p_dryer_quantities: selectedDryers.map((item) => item.quantity),
         p_dryer_orders: selectedDryers.map((item) => item.order),
-        p_paddy_issued_for_production_id: sourceAllocations[0].source_type === "paddy_batch"
-          ? selectedSiloInventory[0]?.sourceItem?.id ?? null
-          : null,
+        // The lot the paddy is really taken from, not the first lot the silo lists.
+        p_paddy_issued_for_production_id:
+          sourceAllocations.find((row) => row.source_issue_id)?.source_issue_id ?? null,
         p_source_allocations: sourceAllocations,
       });
       if (error) throw error;
@@ -1041,7 +1041,10 @@ export function IssueToDryerPanel() {
                         quantity: Number(event.qty || 0),
                         variety: item.variety,
                         processStage: item.process,
-                        sourceLabel: "Paddy Silo",
+                        sourceLabel:
+                          PLACE_KIND_LABELS[
+                            silos.find((silo: any) => String(silo.id) === String(event.paddy_silo_id))?.type
+                          ] ?? "Paddy Silo",
                         loadedAt: event.created_at,
                       };
                     });

@@ -8,6 +8,13 @@
       "when": 1798042643905,
       "tag": "0000_issue_to_production_godown_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798043590345,
+      "tag": "0001_plant_dryer_checks",
+      "breakpoints": true
     }
   ]
 }

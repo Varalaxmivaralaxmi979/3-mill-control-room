@@ -37,7 +37,7 @@ import { useTransferRules } from "@/lib/use-transfer-rules";
 import { isGodownKind, isRiceKind, PLACE_KIND_LABELS, STORAGE_KINDS, storageEntries } from "@/lib/storage-moves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
-import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { useGodownArrivals, type GodownArrivalEntry, type GodownPlanRow } from "@/components/godown-arrival";
 import { isGodown } from "@/lib/godown-arrivals";
 import { buildPaddyEntries } from "@/lib/inventory";
 import { BatchHistory } from "@/components/batch-history";
@@ -2287,7 +2287,7 @@ export function CookerWorkflow({
     });
   };
 
-  const startUnload = async () => {
+  const startUnload = async (godownPlans: GodownPlanRow[] = []) => {
     if (!unloadOperation) return;
     setIsStartingUnload(true);
     const nextAllocations = allocations.filter(
@@ -2297,12 +2297,14 @@ export function CookerWorkflow({
       nextAllocations.push({ destination_silo_id: destinationId, quantity: unloadQuantity });
     }
     try {
-      const { error } = await supabase.rpc("start_unload_cooker", {
+      // The godown details are saved in the same step, so a refused unload leaves none behind.
+      const { error } = await supabase.rpc("start_cooker_unload", {
         p_cooker_operation_id: unloadOperation.id,
         p_allocations: nextAllocations.map((allocation) => ({
           ...allocation,
           quantity: Number(allocation.quantity),
         })),
+        p_godown_plans: godownPlans.length ? godownPlans : null,
       });
       if (error) throw error;
       toast.success(w("Cooker unload started"));
@@ -2374,14 +2376,13 @@ export function CookerWorkflow({
         }),
       }, godownEntries),
       async () => {
-        try {
-          await godownArrivals.plan(godownEntries, equipment === "boiler" ? "Boiler unload" : "Cooker unload");
-        } catch (error: any) {
-          toast.error(error?.message || "The godown lot could not be saved");
-          return false;
+        const started = await startUnload(
+          godownArrivals.plans(godownEntries, equipment === "boiler" ? "Boiler unload" : "Cooker unload"),
+        );
+        if (started) {
+          godownArrivals.refresh();
+          godownArrivals.clear();
         }
-        const started = await startUnload();
-        if (started) godownArrivals.clear();
         return started;
       },
     );

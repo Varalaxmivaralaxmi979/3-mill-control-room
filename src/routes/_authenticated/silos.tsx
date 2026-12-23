@@ -707,6 +707,18 @@ function Page() {
         });
         if (error) throw error;
       };
+      // The same details as rows, for the unloads that save them in their own step.
+      const godownPlanRows = (part: number, source: string) =>
+        godown && destinationId
+          ? [{
+              godown_id: destinationId,
+              lot_number: godown.lot,
+              product: godown.product,
+              variety: godown.variety,
+              quantity: part,
+              source,
+            }]
+          : null;
       const sourceSilo = (silosWithDerivedQty ?? []).find(
         (silo: StorageSilo) => String(silo.id) === String(sourceId),
       );
@@ -818,10 +830,10 @@ function Page() {
               ? t("This boiler has no batch ready to unload. An unload already started is completed in Plant.")
               : t("This cooker has no batch ready to unload. An unload already started is completed in Plant."),
           );
-        await planGodown(qtyValue, boiler ? "Boiler unload" : "Cooker unload");
-        const { error } = await supabase.rpc("start_unload_cooker", {
+        const { error } = await supabase.rpc("start_cooker_unload", {
           p_cooker_operation_id: operation.id,
           p_allocations: [{ destination_silo_id: destinationId, quantity: qtyValue }],
+          p_godown_plans: godownPlanRows(qtyValue, boiler ? "Boiler unload" : "Cooker unload"),
         });
         if (error) throw error;
         return boiler
@@ -851,15 +863,16 @@ function Page() {
           throw new Error(
             t("This dryer does not have that much finished drying to unload. Finish the drying in Plant first."),
           );
-        for (const part of plan) {
-          await planGodown(part.quantity, "Dryer unload");
-          const { error } = await supabase.rpc("start_unload_batch", {
-            p_dried_batch_id: part.driedBatchId,
-            p_unload_quantity: part.quantity,
-            p_allocations: [{ target_silo_id: destinationId, quantity: part.quantity, lot_number: godown?.lot ?? null }],
-          });
-          if (error) throw error;
-        }
+        // Every part and its godown details in one step: all saved, or none.
+        const { error } = await supabase.rpc("start_dryer_unloads", {
+          p_batches: plan.map((part) => ({
+            dried_batch_id: part.driedBatchId,
+            unload_quantity: part.quantity,
+            allocations: [{ target_silo_id: destinationId, quantity: part.quantity, lot_number: godown?.lot ?? null }],
+          })),
+          p_godown_plans: plan.flatMap((part) => godownPlanRows(part.quantity, "Dryer unload") ?? []),
+        });
+        if (error) throw error;
         return t("Unload started. Complete it in Plant under Unload Dryer, Active Batches.");
       }
 
