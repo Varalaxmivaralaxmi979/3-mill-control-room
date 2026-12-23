@@ -1,34 +1,5 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": [
-    {
-      "idx": 0,
-      "version": "7",
-      "when": 1798038649615,
-      "tag": "0000_drop_unguarded_silo_loading",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1798039973817,
-      "tag": "0001_intake_unload_checks",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1798041133217,
-      "tag": "0002_paddy_batch_issue",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1798041758972,
-      "tag": "0003_issue_lot_in_one_step",
-      "breakpoints": true
-    }
-  ]
+  "entries": []
 }
