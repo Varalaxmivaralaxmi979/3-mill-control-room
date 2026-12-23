@@ -218,29 +218,6 @@ export function useGodownArrivals() {
     };
   };
 
-  /** Tell the database what is about to arrive; it numbers the batch when the grain lands. */
-  const plan = async (
-    entries: readonly GodownArrivalEntry[],
-    source: string,
-    paddyBatchId?: string | null,
-  ): Promise<void> => {
-    for (const entry of entries) {
-      const value = arrival(entry);
-      const { error } = await supabase.rpc("plan_godown_arrival", {
-        p_godown_id: entry.godown.id,
-        p_lot_number: value.lot,
-        p_product: value.product,
-        p_variety: value.variety,
-        p_quantity: Number(entry.quantity ?? 0),
-        ...(paddyBatchId && value.product === "paddy" ? { p_paddy_batch_id: paddyBatchId } : {}),
-        p_source: source,
-      });
-      if (error) throw new Error(error.message);
-    }
-    void queryClient.invalidateQueries({ queryKey: LOTS_KEY });
-    void queryClient.invalidateQueries({ queryKey: ["godown-batches"] });
-  };
-
   /**
    * The same arrivals as rows for a database function that saves them together with the
    * movement, so a movement that is refused leaves no plan behind.
@@ -271,7 +248,7 @@ export function useGodownArrivals() {
 
   const clear = useCallback(() => setTyped({}), []);
 
-  return { lots, arrival, fields, problem, guard, plan, plans, refresh, clear };
+  return { lots, arrival, fields, problem, guard, plans, refresh, clear };
 }
 
 /** The numbered batches a product has in the godowns, newest first. */

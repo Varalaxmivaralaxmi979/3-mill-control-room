@@ -26,7 +26,7 @@ import { DESTINATION_TYPES, allowedDestinations } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
 import { busyReason, roomLeft } from "@/lib/storage-activity";
-import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { useGodownArrivals, type GodownArrivalEntry, type GodownPlanRow } from "@/components/godown-arrival";
 import { isGodown } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
@@ -224,8 +224,13 @@ function MillPage() {
   });
 
   const completeTransfer = useMutation({
-    mutationFn: async ({ transferId, rows }: { transferId: string; rows: StoreDestination[] }) => {
-      const { error } = await supabase.rpc("complete_mill_batch", { p_mill_transfer_id: transferId, p_destinations: rows });
+    // The godown details go in the same step, so a refused store leaves none behind.
+    mutationFn: async ({ transferId, rows, godownPlans }: { transferId: string; rows: StoreDestination[]; godownPlans: GodownPlanRow[] }) => {
+      const { error } = await supabase.rpc("complete_mill_batch_with_godown_plans", {
+        p_mill_transfer_id: transferId,
+        p_destinations: rows,
+        p_godown_plans: godownPlans.length ? godownPlans : null,
+      });
       if (error) throw error;
     },
     onSuccess: () => { toast.success(t("Rice stored")); refresh(); },
@@ -264,13 +269,12 @@ function MillPage() {
         }),
       }, godownEntries),
       async () => {
-        try {
-          await godownArrivals.plan(godownEntries, `Mill ${transfer.batch_number}`);
-        } catch (error: any) {
-          toast.error(error?.message || t("The godown lot could not be saved"));
-          return;
-        }
-        await completeTransfer.mutateAsync({ transferId: transfer.id, rows });
+        await completeTransfer.mutateAsync({
+          transferId: transfer.id,
+          rows,
+          godownPlans: godownArrivals.plans(godownEntries, `Mill ${transfer.batch_number}`),
+        });
+        godownArrivals.refresh();
         godownArrivals.clear();
       },
     );

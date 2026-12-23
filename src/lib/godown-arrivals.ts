@@ -1,6 +1,7 @@
 // Grain arriving in a godown: which product it is, which lot it joins and what variety
-// it is. A godown keeps grain by lot, and a lot holds one product. The screen declares the
-// arrival with the `plan_godown_arrival` database function before the movement; when the
+// it is. A godown keeps grain by lot, and a lot holds one product. The screen hands the
+// arrival to the database function that makes the movement, which saves it in the same
+// step; when the
 // grain lands the database gives it a numbered batch (`godown_batches`).
 
 export const GODOWN_PRODUCTS = [

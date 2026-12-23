@@ -5136,6 +5136,14 @@ export type Database = {
         Args: { p_destinations: Json; p_mill_transfer_id: string }
         Returns: boolean
       }
+      complete_mill_batch_with_godown_plans: {
+        Args: {
+          p_destinations: Json
+          p_godown_plans?: Json
+          p_mill_transfer_id: string
+        }
+        Returns: boolean
+      }
       complete_mill_transfer: {
         Args: { p_mill_transfer_id: string }
         Returns: boolean
@@ -5371,6 +5379,17 @@ export type Database = {
         Args: {
           p_adjustments?: Json
           p_destination_id: string
+          p_lots: Json
+          p_remarks?: string
+          p_source_id: string
+        }
+        Returns: number
+      }
+      move_stock_with_godown_plans: {
+        Args: {
+          p_adjustments?: Json
+          p_destination_id: string
+          p_godown_plans?: Json
           p_lots: Json
           p_remarks?: string
           p_source_id: string

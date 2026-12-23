@@ -694,20 +694,7 @@ function Page() {
       /** Product, lot and variety when the destination is a godown. */
       godown?: { product: string; lot: string; variety: string } | undefined;
     }) => {
-      // Said before the grain moves, once per record that will land in the godown.
-      const planGodown = async (part: number, source: string) => {
-        if (!godown || !destinationId) return;
-        const { error } = await supabase.rpc("plan_godown_arrival", {
-          p_godown_id: destinationId,
-          p_lot_number: godown.lot,
-          p_product: godown.product,
-          p_variety: godown.variety,
-          p_quantity: part,
-          p_source: source,
-        });
-        if (error) throw error;
-      };
-      // The same details as rows, for the unloads that save them in their own step.
+      // The godown details as rows; each movement saves them in its own database step.
       const godownPlanRows = (part: number, source: string) =>
         godown && destinationId
           ? [{
@@ -766,13 +753,14 @@ function Page() {
 
       if (path === "storage") {
         // One record for the move: each lot keeps its batch, variety, process and process done.
-        await planGodown(qtyValue, `From ${sourceSilo.name}`);
-        const { error } = await supabase.rpc("move_stock_between_storage", {
+        // The godown details go in the same step, so a refused move leaves none behind.
+        const { error } = await supabase.rpc("move_stock_with_godown_plans", {
           p_source_id: sourceId,
           p_destination_id: destinationId,
           p_lots: storageMoveLots(storageEntries(sourceSilo, records), qtyValue),
           p_remarks: remarks || null,
           p_adjustments: adjustments && adjustments.length > 0 ? adjustments : null,
+          p_godown_plans: godownPlanRows(qtyValue, `From ${sourceSilo.name}`),
         });
         if (error) throw error;
         return t("Moved. The batch now shows in the destination.");
