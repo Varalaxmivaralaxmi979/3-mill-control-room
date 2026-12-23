@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ActiveTransferAdjustments, AdjustmentLines } from "@/components/transfer-adjustments";
 import { busyReason, roomLeft } from "@/lib/storage-activity";
-import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
+import { useGodownArrivals, type GodownArrivalEntry, type GodownPlanRow } from "@/components/godown-arrival";
 import { isGodown } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { processKey } from "@/lib/processes";
@@ -272,67 +272,56 @@ function Production() {
   const loadingKinds = placePickKinds("issue_to_production");
   // Rice silos read their lots from production and polishing records; loaded only when one is offered.
   const riceRecords = useRiceLotRecords(issueKinds.some(isRiceKind));
-  const { data: paddySilos } = useQuery({
+  const { data: paddySilos, error: paddySilosError } = useQuery({
     queryKey: ["storage-paddy-silos", issueKinds],
     queryFn: async () => {
-      try {
-        const res = await supabase
-          .from("storage_places")
-          .select(
-            "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, loading_started_by, loading_completed_by, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
-          )
-          .in("type", issueKinds)
-          .order("name");
-        if (res.error) throw res.error;
-        if (res.data && res.data.length) return res.data;
-      } catch (err) {
-        // fallthrough to fallback select
-        // eslint-disable-next-line no-console
-        console.debug("storage-paddy-silos detailed select failed:", err);
-      }
-
-      // Fallback: try a minimal select that is less likely to fail if new columns are missing
-      try {
-        const fb = await supabase.from("storage_places").select("id, name, quantity, capacity, type").in("type", issueKinds).order("name");
-        return fb.data ?? [];
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.debug("storage-paddy-silos fallback select failed:", err);
-        return [];
-      }
+      const { data, error } = await supabase
+        .from("storage_places")
+        .select(
+          "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, loading_started_by, loading_completed_by, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
+        )
+        .in("type", issueKinds)
+        .order("name");
+      // A failed load is shown on the screen, never passed off as an empty list.
+      if (error) throw new Error(error.message);
+      return data ?? [];
     },
   });
 
-  const { data: loadingSilos } = useQuery({
+  const { data: loadingSilos, error: loadingSilosError } = useQuery({
     queryKey: ["paddy-silo-loading", loadingKinds],
     queryFn: async () => {
-      try {
-        const res = await supabase
-          .from("storage_places")
-          .select(
-            "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
-          )
-          .in("type", loadingKinds)
-          .eq("activity_status", "loading")
-          .not("loading_issue_id", "is", null)
-          .order("loading_started_at", { ascending: false });
-        if (res.error) throw res.error;
-        if (res.data && res.data.length) return res.data;
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.debug("paddy-silo-loading detailed select failed:", err);
-      }
-
-      try {
-        const fb = await supabase.from("storage_places").select("id, name, quantity, capacity, type, activity_status, loading_issue_id").in("type", loadingKinds).eq("activity_status", "loading").not("loading_issue_id", "is", null).order("name");
-        return fb.data ?? [];
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.debug("paddy-silo-loading fallback select failed:", err);
-        return [];
-      }
+      const { data, error } = await supabase
+        .from("storage_places")
+        .select(
+          "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_issue_id, loading_qty_qtl, loading_batti_id, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
+        )
+        .in("type", loadingKinds)
+        .eq("activity_status", "loading")
+        .not("loading_issue_id", "is", null)
+        .order("loading_started_at", { ascending: false });
+      if (error) throw new Error(error.message);
+      return data ?? [];
     },
   });
+
+  // Places held by another move; they cannot be picked for an issue.
+  const { data: placeLocks } = useQuery({
+    queryKey: ["issue-place-locks"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("storage_location_locks").select("storage_place_id, workflow_type");
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+    refetchInterval: 5000,
+  });
+  const lockByPlace = useMemo(
+    () =>
+      new Map<string, string>(
+        (placeLocks ?? []).map((lock: any) => [String(lock.storage_place_id), String(lock.workflow_type || "another move")]),
+      ),
+    [placeLocks],
+  );
 
   // Fetch issue/batch details for any loading silos so UI can show batch number
   const { data: loadingIssues } = useQuery({
@@ -607,7 +596,7 @@ function Production() {
 
   const recordProduction = useMutation({
     onError: (e: any) => toast.error(e?.message || t("Could not issue to production")),
-    mutationFn: async () => {
+    mutationFn: async (godownPlans: GodownPlanRow[] = []) => {
       const selectedIssueContext = displayedIssuedItems.find((it: any) => it.key === productionRows[0]?.key) ?? null;
       const selectedIssueProcess = selectedIssueContext?.process ?? null;
       const selectedIssueVariety = selectedIssueContext?.variety ?? null;
@@ -670,12 +659,16 @@ function Production() {
         p_batti_id: selectedBatti || null,
         p_process: selectedIssueProcess || null,
         p_variety: selectedIssueVariety || null,
+        // Saved in the same step, so a refused issue leaves no godown plan behind.
+        p_godown_plans: godownPlans.length ? godownPlans : null,
       });
       if (error) throw error;
     },
     onSuccess: () => {
       toast.success(t("Paddy usage recorded"));
       godownArrivals.clear();
+      godownArrivals.refresh();
+      qc.invalidateQueries({ queryKey: ["issue-place-locks"] });
       qc.invalidateQueries({ queryKey: ["paddy-issued"] });
       qc.invalidateQueries({ queryKey: ["recent-runs"] });
       qc.invalidateQueries({ queryKey: ["storage-paddy-silos"] });
@@ -695,8 +688,15 @@ function Production() {
 
   const togglePaddySiloSelection = (siloId: string) => {
     const silo = (uniquePaddySilos ?? []).find((item: any) => String(item.id) === String(siloId));
-    // A place that is loading, unloading or running cannot take another load.
-    if (busyReason({ activity: silo?.activity_status, dryingStatus: silo?.drying_status })) {
+    // A place that is loading, unloading, running or held by another move cannot take another load.
+    const busy = busyReason({
+      activity: silo?.activity_status,
+      dryingStatus: silo?.drying_status,
+      lockWorkflow: lockByPlace.get(String(siloId)) ?? null,
+    });
+    // A place already picked can still be taken off the list.
+    if (busy && !selectedPaddySiloIds.includes(String(siloId))) {
+      toast.error(t("{place} is busy: {reason}", { place: String(silo?.name || t("This place")), reason: busy }));
       return;
     }
 
@@ -1027,7 +1027,11 @@ function Production() {
 
               <div className="space-y-2">
                 <Label>{t("Selected Paddy Silos (fill order)")}</Label>
-                {(uniquePaddySilos ?? []).length > 0 ? (
+                {paddySilosError ? (
+                  <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" data-testid="issue-places-error">
+                    {t("Could not load the places.")} {paddySilosError.message}
+                  </div>
+                ) : (uniquePaddySilos ?? []).length > 0 ? (
                   <div className="grid gap-1 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
                     {uniquePaddySilos?.map((s: any) => {
                       const isSelected = selectedPaddySiloIds.includes(String(s.id));
@@ -1224,9 +1228,13 @@ function Production() {
                     })),
                   }, issueGodownEntries),
                   () =>
-                    godownArrivals
-                      .plan(issueGodownEntries, "Issue to Production", selectedProductionGroup?.items?.[0]?.batch_id ?? null)
-                      .then(() => recordProduction.mutateAsync()),
+                    recordProduction.mutateAsync(
+                      godownArrivals.plans(
+                        issueGodownEntries,
+                        "Issue to Production",
+                        selectedProductionGroup?.items?.[0]?.batch_id ?? null,
+                      ),
+                    ),
                 );
               }}
               disabled={recordProduction.isPending}
@@ -1242,16 +1250,20 @@ function Production() {
           {/* Loading activities (Paddy Silos) */}
           <Card className="p-6 mb-6">
         <h2 className="font-semibold text-lg mb-4">{t("Loading")}</h2>
-        {loadingByIssue && loadingByIssue.length > 0 ? (
+        {loadingSilosError ? (
+          <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" data-testid="issue-loading-error">
+            {t("Could not load the loads in progress.")} {loadingSilosError.message}
+          </div>
+        ) : loadingByIssue && loadingByIssue.length > 0 ? (
           <div className="space-y-4">
-            {loadingByIssue.map((group: any) => {
+            {loadingByIssue.map((group: any, groupIndex: number) => {
               const issue = group.issue;
               const batchLabel = normalizeIssueName(issue?.issue_name || "INPUT BATCH");
               const processLabel = issue?.process || group.allocations?.[0]?.loading_process || "—";
               const varietyLabel = issue?.paddy_batches?.variety || group.allocations?.[0]?.loading_variety || "—";
               const battiNames = Array.from(new Set((group.allocations || []).map((a: any) => battiById.get(a.loading_batti_id) || "—")));
               return (
-                <Card key={String(group.issueId || Math.random())} className="p-4">
+                <Card key={group.issueId ? String(group.issueId) : `no-issue-${groupIndex}`} className="p-4">
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="font-medium text-sm">{batchLabel}</div>
@@ -1297,7 +1309,6 @@ function Production() {
                                 qc.invalidateQueries({ queryKey: ["storage-places-mill"], refetchType: "all" });
                                 qc.invalidateQueries({ queryKey: ["paddy-issued-loading-issues", loadingSilos?.map((ss: any) => ss.loading_issue_id).filter(Boolean)] });
                               } catch (err: any) {
-                                console.debug("complete_silo_loading failed:", err);
                                 toast.error(err?.message || "Failed to complete loading");
                               }
                             }}>{t("Complete")}</Button>

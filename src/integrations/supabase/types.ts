@@ -5644,6 +5644,7 @@ export type Database = {
       start_issue_to_production: {
         Args: {
           p_batti_id: string
+          p_godown_plans?: Json
           p_process: string
           p_run_date: string
           p_shares: Json

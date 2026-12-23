@@ -57,6 +57,17 @@ export type GodownArrivalEntry = {
   quantity?: number;
 };
 
+/** One planned arrival, as the database functions that save plans read it. */
+export type GodownPlanRow = {
+  godown_id: string;
+  lot_number: string;
+  product: GodownProduct;
+  variety: string;
+  quantity: number;
+  paddy_batch_id: string | null;
+  source: string;
+};
+
 type Typed = { product?: GodownProduct; lot?: string; variety?: string };
 
 /**
@@ -230,9 +241,37 @@ export function useGodownArrivals() {
     void queryClient.invalidateQueries({ queryKey: ["godown-batches"] });
   };
 
+  /**
+   * The same arrivals as rows for a database function that saves them together with the
+   * movement, so a movement that is refused leaves no plan behind.
+   */
+  const plans = (
+    entries: readonly GodownArrivalEntry[],
+    source: string,
+    paddyBatchId?: string | null,
+  ): GodownPlanRow[] =>
+    entries.map((entry) => {
+      const value = arrival(entry);
+      return {
+        godown_id: entry.godown.id,
+        lot_number: value.lot,
+        product: value.product,
+        variety: value.variety,
+        quantity: Number(entry.quantity ?? 0),
+        paddy_batch_id: paddyBatchId && value.product === "paddy" ? paddyBatchId : null,
+        source,
+      };
+    });
+
+  /** Reload the lots and batches after a movement saved its own plans. */
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: LOTS_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["godown-batches"] });
+  }, [queryClient]);
+
   const clear = useCallback(() => setTyped({}), []);
 
-  return { lots, arrival, fields, problem, guard, plan, clear };
+  return { lots, arrival, fields, problem, guard, plan, plans, refresh, clear };
 }
 
 /** The numbered batches a product has in the godowns, newest first. */
