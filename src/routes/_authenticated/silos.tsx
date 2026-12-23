@@ -133,6 +133,7 @@ type StorageSilo = {
   drying_status?: string | null;
   drying_qty?: number | string | null;
   unloading_qty?: number | string | null;
+  unloading_started_at?: string | null;
 };
 
 /**
@@ -659,7 +660,7 @@ function Page() {
       const { data, error } = await supabase
         .from("storage_places")
         .select(
-          "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_qty_qtl, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, drying_started_at, drying_completed_at",
+          "id, name, type, quantity, capacity, activity_status, loading_started_at, loaded_at, loading_qty_qtl, loading_process, loading_variety, drying_status, drying_qty, unloading_qty, unloading_started_at, drying_started_at, drying_completed_at",
         )
         .order("name");
 
@@ -3294,7 +3295,14 @@ function Page() {
                               loaded_at={silo.loaded_at}
                               drying_started_at={silo.drying_started_at}
                               drying_completed_at={silo.drying_completed_at}
-                              unloading_started_at={null}
+                              unloading_started_at={silo.unloading_started_at ?? null}
+                              // What is on its way in: only while the place is being loaded.
+                              loading_process={
+                                String(cardActivity).toLowerCase() === "loading" ? silo.loading_process : null
+                              }
+                              loading_variety={
+                                String(cardActivity).toLowerCase() === "loading" ? silo.loading_variety : null
+                              }
                               movement_destination_name={activeUnloadDestinationName}
                               processDoneLabel={
                                 latestEntryProcessDone

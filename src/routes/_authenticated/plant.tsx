@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { processKey } from "@/lib/processes";
 import { useProcesses } from "@/lib/use-processes";
 import { allowedDestinations } from "@/lib/transfer-rules";
-import { isGodownKind, PLACE_KIND_LABELS } from "@/lib/storage-moves";
+import { isGodownKind, PLACE_KIND_LABELS, placeEntries } from "@/lib/storage-moves";
+import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
@@ -674,7 +675,7 @@ function PlantPage() {
 
   const { data: cookers } = useQuery({
     queryKey: ["storage-cookers"],
-    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type").eq("type", "cooker").order("name")).data ?? [],
+    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type, activity_status, loading_started_at, loaded_at, loading_qty_qtl, loading_process, loading_variety, drying_status, drying_qty, unloading_qty").eq("type", "cooker").order("name")).data ?? [],
   });
 
   const { data: dryingEvents } = useQuery({
@@ -748,7 +749,7 @@ function PlantPage() {
 
   const { data: godowns } = useQuery({
     queryKey: ["storage-godowns"],
-    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type").in("type", ["godown", "godown_silos"]).order("name")).data ?? [],
+    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type, activity_status, loading_started_at, loaded_at, loading_qty_qtl, loading_process, loading_variety, drying_status, drying_qty, unloading_qty").in("type", ["godown", "godown_silos"]).order("name")).data ?? [],
   });
 
   const plantBatchNumberBySessionId = useMemo(
@@ -1470,6 +1471,7 @@ function PlantPage() {
                 isSelected={false}
                 viewMode="graphics"
                 siloGraphicType="dryer"
+                embedded
                 graphicHeight="h-[170px]"
                 graphicWidth="w-[110px]"
                 activity={derivedActivityStatus.status}
@@ -2066,6 +2068,7 @@ function PlantPage() {
                 isSelected={false}
                 viewMode="graphics"
                 siloGraphicType="dryer"
+                embedded
                 graphicHeight="h-[170px]"
                 graphicWidth="w-[110px]"
                 activity={derivedActivityStatus.status}
@@ -2446,7 +2449,7 @@ function PlantPage() {
   // The other kinds a dryer may be unloaded into once Settings allows them.
   const { data: moreUnloadPlaces = [] } = useQuery({
     queryKey: ["storage-more-unload-places"],
-    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type, loading_process, loading_variety").in("type", ["dryer", "boiler", "rice_silo", "final_rice_silo"]).order("name")).data ?? [],
+    queryFn: async () => (await supabase.from("storage_places").select("id, name, quantity, capacity, type, activity_status, loading_started_at, loaded_at, loading_qty_qtl, loading_process, loading_variety, drying_status, drying_qty, unloading_qty").in("type", ["dryer", "boiler", "rice_silo", "final_rice_silo"]).order("name")).data ?? [],
     refetchInterval: 5000,
   });
   const allUnloadDestinations = useMemo(
@@ -3576,6 +3579,10 @@ function PlantPage() {
   const [unloadTargets, setUnloadTargets] = useState<Record<string, string[]>>({});
   const [unloadTargetQuantities, setUnloadTargetQuantities] = useState<Record<string, Record<string, string>>>({});
   const [unloadDestinationCategory, setUnloadDestinationCategory] = useState<Record<string, "paddy" | "mill_paddy" | "godown_silo" | "dryer" | "cooker" | "boiler" | "rice" | "final_rice" | "godown">>({});
+  // What a rice or final rice silo holds, read only once such a destination is being looked at.
+  const riceLotRecords = useRiceLotRecords(
+    Object.values(unloadDestinationCategory).some((category) => category === "rice" || category === "final_rice"),
+  );
   
   // State for Godown (lot-based) destinations: {batchId: [{lotNumber: string, qty: string}]}
   const [unloadGodownDestinations, setUnloadGodownDestinations] = useState<Record<string, Array<{lotNumber: string, qty: string}>>>({});
@@ -5552,7 +5559,7 @@ function PlantPage() {
                                 const isSelected = targetIds.includes(String(dest.id));
                                 // The card describes what the destination holds now, not the batch about to be unloaded into it.
                                 const destInventory = Number(dest.quantity || 0) > 0
-                                  ? buildPaddyEntries(String(dest.id), issued ?? [], dryingEvents ?? [])
+                                  ? placeEntries(dest, { ...riceLotRecords, issued: issued ?? [], dryingEvents: dryingEvents ?? [] })
                                   : [];
                                 return (
                                   <SiloCard
@@ -5581,6 +5588,15 @@ function PlantPage() {
                                     }}
                                     viewMode="graphics"
                                     siloGraphicType={dest.type || "paddy_silo"}
+                                    // Live state, so a busy place says so and Available leaves out grain on its way in.
+                                    activity={dest.activity_status ?? ""}
+                                    loadedAtProp={dest.loaded_at}
+                                    loading_qty_qtl={dest.loading_qty_qtl}
+                                    drying_qty={dest.drying_qty}
+                                    drying_status={dest.drying_status}
+                                    unloading_qty={dest.unloading_qty}
+                                    loading_process={dest.loading_process}
+                                    loading_variety={dest.loading_variety}
                                   />
                                 );
                               });

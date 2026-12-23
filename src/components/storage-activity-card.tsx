@@ -154,6 +154,22 @@ function StorageActivityCardWithQuery(
             variety: props.loading_variety,
           },
         }
+      : props.activity?.toLowerCase() === "unloading" && props.unloading_started_at
+        ? {
+            // An unload with no recorded event still shows when it began.
+            eventType: "unloading_started",
+            label: t("Unloading Started"),
+            quantity: Number(props.unloading_qty || 0),
+            unit: "ton",
+            timestamp: String(props.unloading_started_at),
+            workflowType: "storage",
+            workflowId: null,
+            sourcePlaceId: props.id,
+            destinationPlaceId: null,
+            sourceName: props.name,
+            destinationName: props.movement_destination_name ?? null,
+            metadata: {},
+          }
       : props.loaded_at ||
           (Number(props.quantity || 0) > 0 && props.activity?.toLowerCase() === "holding")
         ? {

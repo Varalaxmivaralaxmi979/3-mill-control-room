@@ -94,6 +94,11 @@ export interface SiloCardProps {
   isSelectable?: boolean;
   /** The move that holds this place, when another transfer has locked it. */
   lockWorkflow?: string | null;
+  /**
+   * Drawn inside another card that already has the border, the status and the batch
+   * details: only the name, the drawing and the figures are shown.
+   */
+  embedded?: boolean;
 }
 
 export function SiloCard({
@@ -137,6 +142,7 @@ export function SiloCard({
   emptyActivityLabel = null,
   isSelectable = true,
   lockWorkflow = null,
+  embedded = false,
   recent_activity_label = null,
   recent_activity_at = null,
 }: SiloCardProps) {
@@ -522,7 +528,7 @@ export function SiloCard({
         className="absolute inset-0 z-20 cursor-default overflow-y-auto border border-primary bg-white p-3 opacity-100"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex items-start justify-between gap-2 border-b border-border bg-white px-3 pb-2 pt-3">
           <div>
             <div className="text-sm font-semibold leading-tight">{name}</div>
             <div className="text-[10px] text-muted-foreground">{t("Current input batch details")}</div>
@@ -682,14 +688,14 @@ export function SiloCard({
 
   return (
     <Card
-      className={`relative p-0.5 transition ${
+      className={embedded ? "relative border-0 bg-transparent p-0 shadow-none" : `relative p-2 transition ${
         clickable ? "cursor-pointer hover:shadow-lg" : blockedNote ? "cursor-not-allowed" : ""
       } ${!canSelect && !flipped ? "opacity-70" : ""} ${
         isSelected ? "border-2 border-primary bg-primary/10" : toneClass
       }`}
-      onClick={canSelect ? onClick : undefined}
-      aria-disabled={!canSelect}
-      title={blockedNote}
+      onClick={!embedded && canSelect ? onClick : undefined}
+      aria-disabled={embedded ? undefined : !canSelect}
+      title={embedded ? undefined : blockedNote}
     >
       {showSelectionBadge ? (
         <div className="absolute right-2 top-2 z-10">
@@ -763,6 +769,8 @@ export function SiloCard({
               </div>
             </div>
           </div>
+          {embedded ? null : (
+          <>
           <div className="mt-2 border-t border-border pt-2 text-center text-[11px] font-semibold text-foreground">
             {activityLine}
           </div>
@@ -783,9 +791,11 @@ export function SiloCard({
           >
             {t("VIEW BATCH")}
           </Button>
+          </>
+          )}
         </div>
       </div>
-      {backFace}
+      {embedded ? null : backFace}
     </Card>
   );
 }
