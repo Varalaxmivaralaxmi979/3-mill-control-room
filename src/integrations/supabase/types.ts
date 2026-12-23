@@ -5310,6 +5310,10 @@ export type Database = {
         Args: { p_batch_id: string; p_notes?: string; p_quantity: number }
         Returns: string
       }
+      issue_lot_to_production_manager: {
+        Args: { p_batch_ids: string[]; p_process?: string; p_quantity: number }
+        Returns: string
+      }
       issue_mill_batch: {
         Args: { p_lots: Json; p_source_silo_id: string }
         Returns: string

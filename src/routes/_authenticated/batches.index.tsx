@@ -162,13 +162,6 @@ function Page() {
       const qtyTon = Number(issueQty);
       if (!qtyTon || qtyTon <= 0) throw new Error(t("Enter a positive issue quantity"));
 
-      const { data: nextName, error: nextNameError } = await supabase.rpc(
-        "get_next_input_batch_name",
-      );
-      if (nextNameError) throw nextNameError;
-      const batchIssueName =
-        typeof nextName === "string" && nextName.trim() ? nextName.trim() : "INPUT BATCH 1";
-
       const lotBatches = getSelectedLotBatches();
       const totalRemainingTon = lotBatches.reduce(
         (sum: number, b: any) => sum + Number(b.remaining_qtl || 0),
@@ -182,66 +175,14 @@ function Page() {
           }),
         );
 
-      const { data: authUser, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      const currentEmail = authUser?.user?.email ?? null;
-
-      let remainingToIssueTon = qtyTon;
-      const sortedBatches = [...lotBatches].sort(
-        (a: any, b: any) => Number(b.remaining_qtl || 0) - Number(a.remaining_qtl || 0),
-      );
-
-      for (const batch of sortedBatches) {
-        if (remainingToIssueTon <= 0) break;
-        const available = Number(batch.remaining_qtl || 0);
-        if (available <= 0) continue;
-
-        const issueForBatch = Math.min(available, remainingToIssueTon);
-        const newRemaining = Math.max(0, available - issueForBatch);
-
-        const { error: updateError } = await supabase
-          .from("paddy_batches")
-          .update({
-            remaining_qtl: newRemaining,
-            status: batch.status === "available" ? "in_production" : batch.status,
-          })
-          .eq("id", batch.id);
-        if (updateError) throw updateError;
-
-        const { data: created, error: issueError } = await supabase
-          .from("paddy_issued_for_production")
-          .insert({
-            batch_id: batch.id,
-            issued_qty: issueForBatch,
-            issued_date: new Date().toISOString(),
-            issue_name: batchIssueName,
-            issued_by_email: currentEmail,
-            issued_at: new Date().toISOString(),
-            process: processType,
-          })
-          .select("id")
-          .single();
-        if (issueError) throw issueError;
-
-        const issuedId = created?.id ?? null;
-
-        if (issuedId) {
-          const { error: eventError } = await supabase.rpc("record_input_batch_event", {
-            paddy_issued_id: issuedId,
-            action: "issued_to_production",
-            summary: `Issued to production: ${batch.batch_number} — ${ton(issueForBatch)}`,
-            details: {
-              issue_name: batchIssueName,
-              issued_qty: issueForBatch,
-              batch_id: batch.id,
-              batch_number: batch.batch_number,
-            },
-          });
-          if (eventError) throw eventError;
-        }
-
-        remainingToIssueTon -= issueForBatch;
-      }
+      // One database step: every batch is reduced and every issue recorded
+      // together, so a failure part-way leaves nothing behind.
+      const { error } = await supabase.rpc("issue_lot_to_production_manager", {
+        p_batch_ids: lotBatches.map((b: any) => b.id),
+        p_quantity: qtyTon,
+        p_process: processType || null,
+      });
+      if (error) throw error;
     },
     onSuccess: () => {
       toast.success(t("Paddy issued to production manager"));
