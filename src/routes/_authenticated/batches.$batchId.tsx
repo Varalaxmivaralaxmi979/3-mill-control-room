@@ -102,24 +102,11 @@ function IssueDialog({ batch, canIssue }: { batch: any; canIssue: boolean }) {
           t("Cannot issue more than {quantity} ton", { quantity: ton(batch.remaining_qtl) }),
         );
 
-      const existingIssued = Number(batch.total_issued_qty ?? 0);
-
-      // Add new issuance to existing quantities
-      const newIssued = existingIssued + q;
-      const { error: batchError } = await supabase
-        .from("paddy_batches")
-        .update({
-          remaining_qtl: Number(batch.remaining_qtl || 0) - q,
-          total_issued_qty: newIssued,
-          production_request_date: batch.production_request_date ?? new Date().toISOString(),
-          status: batch.status === "available" ? "in_production" : batch.status,
-        })
-        .eq("id", batch.id);
-      if (batchError) throw batchError;
-      const { error } = await supabase.from("paddy_production_issues").insert({
-        batch_id: batch.id,
-        quantity_qtl: q,
-        notes: notes || null,
+      // One database step: the batch is reduced and the issue recorded together.
+      const { error } = await supabase.rpc("issue_batch_to_production_manager", {
+        p_batch_id: batch.id,
+        p_quantity: q,
+        p_notes: notes || null,
       });
       if (error) throw error;
     },
@@ -128,14 +115,18 @@ function IssueDialog({ batch, canIssue }: { batch: any; canIssue: boolean }) {
       setOpen(false);
       setQty("");
       setNotes("");
-      qc.invalidateQueries([
+      for (const key of [
         "batch",
+        "batch-production-issues",
         "batch-runs",
         "batch-intakes",
         "batch-audit",
+        "batches",
         "batches-for-production",
         "inventory",
-      ]);
+      ]) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
     },
     onError: (e: any) => toast.error(e.message),
   });

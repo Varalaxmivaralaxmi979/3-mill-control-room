@@ -100,6 +100,18 @@ function Page() {
       ).data ?? [],
   });
 
+  // Only reads the next name; the number is taken when the issue is saved.
+  const { data: nextIssueName } = useQuery({
+    queryKey: ["next-input-batch-name"],
+    enabled: dialogOpen,
+    staleTime: 0,
+    queryFn: async () => {
+      const { data: name, error } = await supabase.rpc("peek_next_input_batch_name");
+      if (error) throw error;
+      return typeof name === "string" && name.trim() ? name.trim() : null;
+    },
+  });
+
   const getBatchLot = (b: any) => {
     const matchingIntake = Array.isArray(b.paddy_intakes)
       ? (b.paddy_intakes.find((i: any) => (i?.lot_number || "").trim()) ?? null)
@@ -172,7 +184,7 @@ function Page() {
 
       const { data: authUser, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
-      const currentEmail = authUser?.data?.user?.email ?? null;
+      const currentEmail = authUser?.user?.email ?? null;
 
       let remainingToIssueTon = qtyTon;
       const sortedBatches = [...lotBatches].sort(
@@ -236,6 +248,7 @@ function Page() {
       qc.invalidateQueries({ queryKey: ["batches"] });
       qc.invalidateQueries({ queryKey: ["paddy-issued"] });
       qc.invalidateQueries({ queryKey: ["batches-for-production"] });
+      qc.invalidateQueries({ queryKey: ["next-input-batch-name"] });
       setDialogOpen(false);
       setProcessType("");
       setSelectedLot("");
@@ -361,7 +374,9 @@ function Page() {
                     </DialogHeader>
                     <div className="mb-4">
                       <div className="text-sm text-muted-foreground">{t("Issue")}</div>
-                      <div className="mt-1 font-medium">{`INPUT BATCH 1 - ${fmtDate(new Date())}`}</div>
+                      <div className="mt-1 font-medium" data-testid="next-input-batch-name">
+                        {nextIssueName ? `${nextIssueName} - ${fmtDate(new Date())}` : "—"}
+                      </div>
                     </div>
                     <div className="space-y-4">
                       <div className="space-y-4">

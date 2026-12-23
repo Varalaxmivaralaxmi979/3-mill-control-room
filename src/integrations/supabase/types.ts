@@ -5306,6 +5306,10 @@ export type Database = {
       }
       is_owner: { Args: { _user_id: string }; Returns: boolean }
       is_staff: { Args: { _user_id: string }; Returns: boolean }
+      issue_batch_to_production_manager: {
+        Args: { p_batch_id: string; p_notes?: string; p_quantity: number }
+        Returns: string
+      }
       issue_mill_batch: {
         Args: { p_lots: Json; p_source_silo_id: string }
         Returns: string
@@ -5386,6 +5390,10 @@ export type Database = {
       peek_issue_to_unload_number: {
         Args: Record<PropertyKey, never>
         Returns: number
+      }
+      peek_next_input_batch_name: {
+        Args: Record<PropertyKey, never>
+        Returns: string
       }
       plan_godown_arrival: {
         Args: {

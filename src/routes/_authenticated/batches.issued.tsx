@@ -12,6 +12,7 @@ import { ton, fmtDateTime, sentenceCaseProcess } from "@/lib/format";
 import { Card } from "@/components/ui/card";
 import { Info } from "lucide-react";
 import { useLanguage } from "@/lib/language";
+import { countIssuedBatches } from "@/lib/issued-batches";
 
 export const Route = createFileRoute("/_authenticated/batches/issued")({
   head: () => ({ meta: [{ title: "Issued Batches - Rice Mill Ops" }] }),
@@ -90,7 +91,10 @@ function IssuedBatchesPage() {
       existing.items.push(item);
       map.set(issueKey, existing);
     });
-    return Array.from(map.values());
+    return Array.from(map.values()).map((group) => ({
+      ...group,
+      batchCount: countIssuedBatches(group.items),
+    }));
   }, [issuedBatches]);
 
   const navigate = useNavigate();
