@@ -170,4 +170,20 @@ describe("Issue to Unload number", () => {
       { id: "c", issue_no: 5 },
     ]);
   });
+
+  it("renumbers a box whose number a truck has already used", () => {
+    // Truck 1 is pending unload, so the next truck is 2: an open box still marked 1 becomes 2.
+    expect(assignIssueNumbers([{ id: "a", issue_no: 1 }], 2)).toEqual([{ id: "a", issue_no: 2 }]);
+    expect(assignIssueNumbers([{ id: "a", issue_no: 1 }, { id: "b", issue_no: 2 }], 2)).toEqual([
+      { id: "a", issue_no: 3 },
+      { id: "b", issue_no: 2 },
+    ]);
+  });
+
+  it("never leaves two boxes with the same number", () => {
+    expect(assignIssueNumbers([{ id: "a", issue_no: 4 }, { id: "b", issue_no: 4 }], 4)).toEqual([
+      { id: "a", issue_no: 4 },
+      { id: "b", issue_no: 5 },
+    ]);
+  });
 });

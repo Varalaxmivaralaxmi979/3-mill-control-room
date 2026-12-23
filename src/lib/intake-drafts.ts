@@ -170,20 +170,31 @@ export function issueNumberForInsert(issueNumber: unknown): number | null {
 }
 
 /**
- * Gives every box without a number the lowest free one from `next` upward, so numbers run on
- * without gaps: a number is only used up when its truck is issued. Boxes keep the number they have.
+ * Gives every box the lowest free number from `next` upward, so numbers run on without gaps: a
+ * number is only used up when its truck is issued. A box keeps its number unless that number is
+ * below `next`, which means a truck has been issued with it since the box was numbered.
  */
 export function assignIssueNumbers<T extends Record<string, unknown>>(boxes: T[], next: number): T[] {
   if (!Number.isInteger(next) || next < 1) return boxes;
+  const keeps = (box: T) => {
+    const n = issueNumberForInsert(box["issue_no"]);
+    return n !== null && n >= next ? n : null;
+  };
   const used = new Set<number>();
   for (const box of boxes) {
-    const n = issueNumberForInsert(box["issue_no"]);
+    const n = keeps(box);
     if (n) used.add(n);
   }
   let candidate = next;
   let changed = false;
+  const seen = new Set<number>();
   const result = boxes.map((box) => {
-    if (issueNumberForInsert(box["issue_no"])) return box;
+    const kept = keeps(box);
+    // Two boxes must never share a number either: the first keeps it.
+    if (kept && !seen.has(kept)) {
+      seen.add(kept);
+      return box;
+    }
     while (used.has(candidate)) candidate += 1;
     used.add(candidate);
     changed = true;

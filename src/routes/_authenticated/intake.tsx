@@ -965,6 +965,13 @@ function Intake() {
     mutationFn: async (entry: any = form) => createIntakeEntry(entry),
     onSuccess: (b, entry) => {
       toast.success(t("Batch {batch_number} issued to unload", { batch_number: b.batch_number }));
+      // This truck's number is used up now, so the next box must not show it while the list reloads.
+      const issuedNumber = issueNumberForInsert(entry?.issue_no);
+      if (issuedNumber) {
+        qc.setQueryData<number>(["issue-to-unload-next"], (current) =>
+          Math.max(current ?? 0, issuedNumber + 1),
+        );
+      }
       qc.invalidateQueries({ refetchType: "all" });
       if (entry?.id && knownSavedBoxes.current.has(entry.id)) {
         saveNewDraftToMill.mutate({ boxes: issueBoxes.filter((box) => box.id !== entry.id) });
