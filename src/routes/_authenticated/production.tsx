@@ -28,7 +28,7 @@ import { useRiceLotRecords } from "@/lib/use-rice-lots";
 import { isPlacePicked, placePickKinds } from "@/lib/place-picks";
 import { usePlacePick } from "@/lib/use-place-picks";
 import { sortByKey, SortDirection } from "@/lib/table-utils";
-import { DryingPanel } from "@/components/drying-panel";
+import { DirectToPlantUnloads } from "@/components/direct-to-plant-unloads";
 import { Plus, Trash2 } from "lucide-react";
 import { TableSortHeader } from "@/components/table-sort-header";
 
@@ -998,7 +998,7 @@ function Production() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <div className="mb-6"><DryingPanel /></div>
+      <div className="mb-6"><DirectToPlantUnloads /></div>
           <Card className="p-6 mb-6">
         <h2 className="font-semibold text-lg mb-4">{t("Issue to Production")}</h2>
         <form onSubmit={(e) => {

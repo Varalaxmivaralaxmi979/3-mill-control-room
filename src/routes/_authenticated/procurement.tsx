@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { qtl, tonToQtl, fmtDate, fmtAmount, inr } from "@/lib/format";
-import { DryingPanel } from "@/components/drying-panel";
+import { DirectToPlantUnloads } from "@/components/direct-to-plant-unloads";
 import { useRoles, useSession } from "@/lib/auth";
 import { useLanguage } from "@/lib/language";
 
@@ -86,7 +86,7 @@ function Procurement() {
   return (
     <div className="max-w-6xl mx-auto">
       <PageHeader title={t("Procurement")} description={t("Link a private paddy batch to a supplier with rate and payment terms. Credit purchases auto-create payables.")} />
-      <div className="mb-6"><DryingPanel /></div>
+      <div className="mb-6"><DirectToPlantUnloads /></div>
       <div className="grid lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2 p-6">
           <form onSubmit={(e)=>{e.preventDefault(); create.mutate();}} className="grid sm:grid-cols-2 gap-4">
