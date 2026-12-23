@@ -29,7 +29,8 @@ export type AdjustmentWorkflow =
   | "dryer_unload"
   | "cooker_unload"
   | "mill"
-  | "storage_transfer";
+  | "storage_transfer"
+  | "direct_to_plant";
 
 let nextKey = 0;
 const newKey = () => `adjustment-${++nextKey}`;

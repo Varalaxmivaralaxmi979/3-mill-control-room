@@ -1,5 +1,13 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798023278745,
+      "tag": "0000_mill_direct_to_plant_follows_issue_to_production",
+      "breakpoints": true
+    }
+  ]
 }

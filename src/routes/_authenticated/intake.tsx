@@ -44,11 +44,10 @@ import {
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language";
 import { getIntlLocale } from "@/lib/language-settings";
-import { kgToQtl, qtl, ton, tonToKg, tonToQtl, fmtDate, fmtDateTime, fmtAmount } from "@/lib/format";
-import { isStorageLocationHolding } from "@/lib/storage-activity";
+import { kgToQtl, qtl, ton, tonToKg, tonToQtl, fmtDate, fmtDateTime, fmtAmount, sentenceCaseProcess } from "@/lib/format";
 import { GodownPhotoInput } from "@/components/godown-photo-input";
 import { StorageActivityCard } from "@/components/storage-activity-card";
-import { buildPaddyEntries } from "@/lib/inventory";
+import { getDerivedQty } from "@/lib/inventory";
 import { LabelChips, PercentChips, TextChips } from "@/components/percent-chips";
 import {
   filterLotSuggestions,
@@ -75,6 +74,16 @@ import {
 } from "@/lib/intake-drafts";
 import { supabase as typedSupabase } from "@/integrations/supabase/client";
 import { useSession } from "@/lib/auth";
+import { Badge } from "@/components/ui/badge";
+import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
+import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
+import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
+import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
+import { isPlacePicked } from "@/lib/place-picks";
+import { usePlacePick } from "@/lib/use-place-picks";
+import { PLACE_KIND_LABELS, isRiceKind, placeEntries } from "@/lib/storage-moves";
+import { useRiceLotRecords } from "@/lib/use-rice-lots";
+import { planUnload, settleUnload } from "@/lib/direct-to-plant";
 import { canonicalVariety, distinctVarieties, suggestVarieties } from "@/lib/variety-suggestions";
 
 
@@ -269,6 +278,8 @@ function Intake() {
     batti_id: "",
     paddy_silo_id: "",
     start_location_id: "",
+    // Direct to Plant: the places picked to unload into, in fill order.
+    start_location_ids: [] as string[],
     storage_image_url: null as string | null,
     purchase_rate_qtl: "",
   };
@@ -521,23 +532,24 @@ function Intake() {
         await supabase
           .from("drying_events")
           .select(
-            "id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, dried_plant_batch_id, dried_plant_batches(batch_number), created_at, unloaded_at, process, variety, issued_group_key, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, variety, paddy_intakes(lot_number)))",
+            "id, qty, status, dryer_id, paddy_silo_id, unload_silo_id, dried_plant_batch_id, dried_plant_batches(batch_number), created_at, unloaded_at, process, variety, issued_group_key, process_done, rice_stage, plant_batch_id, cooked_plant_batch_id, paddy_issued_for_production_id, paddy_issued_for_production!drying_events_paddy_issued_for_production_id_fkey(issue_name, process, paddy_batches(batch_number, owner_name, owner_type, variety, paddy_intakes(lot_number)))",
           )
           .order("created_at", { ascending: false })
       ).data ?? [],
   });
-  const { data: paddySiloUnloadEvents = [] } = useQuery({
-    queryKey: ["paddy-silo-unload-events"],
-    queryFn: async () => {
-      const res = await supabase
-        .from("drying_events")
-        .select("unload_silo_id, status, unloaded_at, created_at")
-        .eq("status", "unloaded")
-        .not("unload_silo_id", "is", null)
-        .order("unloaded_at", { ascending: false });
-      return res.data ?? [];
-    },
-  });
+  // A Direct to Plant truck unloads into the same places Issue to Production may load into.
+  const unloadPick = usePlacePick("issue_to_production");
+  const mismatchGuard = useMismatchGuard();
+  const [unloadViewMode, setUnloadViewMode] = useState<"graphics" | "boxes">("graphics");
+  const unloadPlaces = useMemo(
+    () => (storagePlaces ?? []).filter((place: any) => isPlacePicked(unloadPick, place)),
+    [storagePlaces, unloadPick],
+  );
+  const riceRecords = useRiceLotRecords(unloadPick.types.some(isRiceKind));
+  const unloadRecords = { ...riceRecords, issued: siloIssued, dryingEvents: siloDryingEvents };
+  const unloadOrder: string[] =
+    completeForm.start_location_ids ??
+    (completeForm.start_location_id ? [completeForm.start_location_id] : []);
   const selectedSiloId = completeForm.paddy_silo_id || completeForm.start_location_id;
   const { data: selectedSilo } = useQuery({
     queryKey: ["storage-place", selectedSiloId],
@@ -608,7 +620,7 @@ function Intake() {
       const res = await supabase
         .from("paddy_intakes")
         .select(
-          "id, issue_number, intake_date, truck_number, gross_weight_qtl, moisture_pct, remarks, lot_number, purchase_rate_qtl, batch_id, batti_id, paddy_silo_id, unload_started_at, unload_completed_at, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, deduction_pct, paddy_issued_for_production(process))",
+          "id, issue_number, intake_date, truck_number, gross_weight_qtl, moisture_pct, remarks, lot_number, purchase_rate_qtl, batch_id, batti_id, paddy_silo_id, unload_destinations, unload_started_at, unload_completed_at, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, deduction_pct, paddy_issued_for_production(process))",
         )
         .gt("gross_weight_qtl", 0)
         .is("unload_completed_at", null)
@@ -802,6 +814,8 @@ function Intake() {
       ? Math.max(0, Number(selectedSilo.capacity || 0) - Number(selectedSilo.quantity || 0))
       : null;
   const cannotCompleteDueToSiloCapacity =
+    // Places reserved at Start Unloading already have the room.
+    !(pendingComplete?.unload_destinations?.length > 0) &&
     selectedSiloAvailableCapacity != null && pendingPhysical > selectedSiloAvailableCapacity;
 
   const createIntakeEntry = async (entry: any) => {
@@ -991,6 +1005,7 @@ function Intake() {
   const completeUnload = useMutation({
     mutationFn: async () => {
       if (!pendingComplete) throw new Error(t("Select a pending unload to complete"));
+      await flushTransferAdjustments();
       const tare = kgInputToStoredTon(completeForm.tare || 0);
       const deduction = kgInputToStoredTon(completeForm.deduction || 0);
       const selectedLocationIds = [completeForm.paddy_silo_id, completeForm.batti_id].filter(
@@ -1235,6 +1250,7 @@ function Intake() {
         batti_id: "",
         paddy_silo_id: "",
         start_location_id: "",
+        start_location_ids: [],
         storage_image_url: null,
         purchase_rate_qtl: "",
       });
@@ -1249,6 +1265,8 @@ function Intake() {
       locationId?: string;
       battiId?: string;
       paddySiloId?: string;
+      /** Direct to Plant: the places to unload into, in fill order. */
+      placeIds?: string[];
       process: string;
     }) => {
       const process = payload.process.trim().toLowerCase();
@@ -1263,6 +1281,33 @@ function Intake() {
       const requiresProcess = intakeRecord.paddy_batches?.storage_choice !== "stored";
       if (requiresProcess && !process) {
         throw new Error(t("Select the actual process before starting unload"));
+      }
+
+      // Direct to Plant: the database reserves the truck's weight across the places in fill order.
+      if (payload.placeIds?.length) {
+        const started = await supabase.rpc("start_direct_to_plant_unload", {
+          p_intake_id: payload.intakeId,
+          p_place_ids: payload.placeIds,
+          p_batti_id: payload.battiId || null,
+          p_process: process,
+        });
+        if (started.error) throw started.error;
+        if (payload.lotNumber?.trim()) {
+          const lotUpdate = await supabase
+            .from("paddy_intakes")
+            .update({ lot_number: payload.lotNumber.trim() })
+            .eq("id", payload.intakeId);
+          if (lotUpdate.error) throw lotUpdate.error;
+        }
+        const fresh = await supabase
+          .from("paddy_intakes")
+          .select(
+            "*, paddy_batches(batch_number, owner_name, owner_type, variety, process, storage_choice, status, govt_agency_id, location, id)",
+          )
+          .eq("id", payload.intakeId)
+          .maybeSingle();
+        if (fresh.error) throw fresh.error;
+        return fresh.data;
       }
 
       if (payload.locationId) {
@@ -1427,8 +1472,9 @@ function Intake() {
           item.id === variables.intakeId ? { ...item, ...updatedData } : item,
         );
       });
-      const selectedStoragePlaceId =
-        variables.paddySiloId || variables.locationId || updatedData.paddy_silo_id;
+      const selectedStoragePlaceId = variables.placeIds?.length
+        ? null
+        : variables.paddySiloId || variables.locationId || updatedData.paddy_silo_id;
       if (selectedStoragePlaceId) {
         const storagePatch = {
           activity_status: "loading",
@@ -1465,6 +1511,253 @@ function Intake() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  const toggleUnloadPlace = (id: string) =>
+    setCompleteForm((cf) => {
+      const current = cf.start_location_ids ?? [];
+      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      return { ...cf, start_location_ids: next, start_location_id: next[0] ?? "" };
+    });
+
+  // One allowed place, drawn in its own shape with what it holds right now.
+  const renderUnloadPlaceCard = (s: any) => {
+    const id = String(s.id);
+    const entries = placeEntries(s, unloadRecords);
+    const derivedQty = getDerivedQty(
+      {
+        id,
+        type: s.type || "paddy_silo",
+        quantity: Number(s.quantity || 0),
+        activity_status: s.activity_status ?? null,
+        loading_qty_qtl: s.loading_qty_qtl ?? null,
+      },
+      siloDryingEvents ?? [],
+      [...(riceRecords.productionRuns ?? [])],
+      [...(riceRecords.riceSales ?? [])],
+      [...(riceRecords.polishingRuns ?? [])],
+      [...(riceRecords.finalRiceDestinations ?? [])],
+      siloIssued ?? [],
+    );
+    const empty = Number(derivedQty || 0) <= 0;
+    const named = (values: string[]) =>
+      Array.from(new Set(values.map((value) => value.trim()).filter((value) => value && value !== "—")));
+    const processes = empty
+      ? []
+      : named(entries.map((entry: any) => sentenceCaseProcess(entry.processStage) || ""));
+    const varieties = empty ? [] : named(entries.map((entry: any) => String(entry.variety || "")));
+    // A load waiting in a dryer, cooker or boiler is named by what the machine was loaded with.
+    if (!empty && processes.length === 0 && s.loading_process)
+      processes.push(sentenceCaseProcess(s.loading_process));
+    if (!empty && varieties.length === 0 && s.loading_variety) varieties.push(String(s.loading_variety));
+    const busy = ["loading", "unloading"].includes(String(s.activity_status ?? "").trim().toLowerCase());
+    const position = unloadOrder.indexOf(id);
+    return (
+      <StorageActivityCard
+        key={id}
+        id={id}
+        name={s.name}
+        type={PLACE_KIND_LABELS[s.type] || "Paddy Silo"}
+        quantity={derivedQty}
+        capacity={s.capacity}
+        processes={processes}
+        varieties={varieties}
+        inventory={entries.map((entry: any) => ({
+          id: String(entry.id),
+          quantity: Number(entry.quantity || 0),
+          variety: entry.variety || "",
+          processStage: entry.processStage || "",
+          sourceLabel: entry.sourceLabel || "",
+          lotNumber: entry.lotNumber || "",
+          loadedAt: entry.loadedAt || null,
+        }))}
+        emptyMetadataLabel=""
+        isSelected={position >= 0}
+        selectionOrder={position >= 0 ? position + 1 : null}
+        onClick={busy ? undefined : () => toggleUnloadPlace(id)}
+        activity={s.activity_status}
+        loadedAtProp={s.loaded_at}
+        viewMode={unloadViewMode}
+        siloGraphicType={s.type || "paddy_silo"}
+        loading_qty_qtl={s.loading_qty_qtl}
+        drying_qty={s.drying_qty}
+        drying_status={s.drying_status}
+        unloading_qty={s.unloading_qty}
+        loading_started_at={s.loading_started_at}
+        loaded_at={s.loaded_at}
+        drying_started_at={s.drying_started_at}
+        drying_completed_at={s.drying_completed_at}
+        unloaded_at={null}
+      />
+    );
+  };
+
+  // Direct to Plant, before unloading starts: pick the places to fill, in order.
+  const renderUnloadPlaces = (item: any) => {
+    const plan = planUnload(unloadOrder, unloadPlaces, Number(item.gross_weight_qtl || 0));
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label>{t("Unload into (fill order)")}</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="text-sm font-medium">{t("View:")}</div>
+            <Button
+              type="button"
+              size="sm"
+              variant={unloadViewMode === "graphics" ? "secondary" : "outline"}
+              onClick={() => setUnloadViewMode("graphics")}
+            >
+              {t("Graphics")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={unloadViewMode === "boxes" ? "secondary" : "outline"}
+              onClick={() => setUnloadViewMode("boxes")}
+            >
+              {t("Boxes")}
+            </Button>
+          </div>
+        </div>
+        {unloadPlaces.length > 0 ? (
+          <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
+            {unloadPlaces.map((place: any) => renderUnloadPlaceCard(place))}
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
+            {t("No places are allowed yet. Choose them in Settings under Issue to Production — Load into.")}
+          </div>
+        )}
+        {unloadOrder.length > 0 && (
+          <div className="space-y-1 text-xs text-muted-foreground" data-testid="unload-fill-order">
+            <div className="font-medium text-foreground">{t("Fill order:")}</div>
+            <div className="flex flex-wrap gap-2">
+              {unloadOrder.map((id, index) => {
+                const place = unloadPlaces.find((entry: any) => String(entry.id) === id);
+                const share = plan.shares.find((entry) => entry.id === id);
+                return (
+                  <Badge key={id} variant="secondary">
+                    {index + 1}. {place?.name || "—"} {t("- will be filled with:")} {ton(share?.quantity ?? 0)}
+                  </Badge>
+                );
+              })}
+            </div>
+            {plan.left > 0 && (
+              <div className="font-medium text-destructive">
+                {t("{quantity} of this truck has nowhere to go. Select more places.", {
+                  quantity: ton(plan.left),
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Direct to Plant: warn when a place already holds different grain, then start.
+  const startDirectToPlant = (item: any) => {
+    if (unloadOrder.length === 0) {
+      toast.error(t("Select location"));
+      return;
+    }
+    if (!completeForm.process) {
+      toast.error(t("Select the actual process"));
+      return;
+    }
+    const plan = planUnload(unloadOrder, unloadPlaces, Number(item.gross_weight_qtl || 0));
+    if (plan.left > 0 || plan.shares.length === 0) {
+      toast.error(t("The selected places cannot hold this truck. Select more places."));
+      return;
+    }
+    void mismatchGuard.run(
+      {
+        movement: "Direct to Plant unload",
+        incoming: [
+          {
+            variety: item.paddy_batches?.variety,
+            process: completeForm.process,
+            batchId: item.batch_id || null,
+          },
+        ],
+        destinations: plan.shares.map((share) => {
+          const place = unloadPlaces.find((entry: any) => String(entry.id) === share.id);
+          return {
+            id: share.id,
+            name: share.name,
+            inside: lotsFromInventory(place ? placeEntries(place, unloadRecords) : []),
+          };
+        }),
+      },
+      () =>
+        startUnload.mutateAsync({
+          intakeId: item.id,
+          lotNumber: completeForm.lot_number,
+          placeIds: plan.shares.map((share) => share.id),
+          paddySiloId: plan.shares[0]?.id,
+          battiId: completeForm.batti_id || undefined,
+          process: completeForm.process,
+        }),
+    );
+  };
+
+  // Direct to Plant, while unloading: the places being filled and their deductions and additions.
+  const renderUnloadLoading = (item: any) => {
+    const saved = Array.isArray(item?.unload_destinations) ? item.unload_destinations : [];
+    if (saved.length === 0) return null;
+    const reserved = saved.map((entry: any) => {
+      const place = (storagePlaces ?? []).find((s: any) => String(s.id) === String(entry.place_id));
+      return {
+        id: String(entry.place_id),
+        name: String(place?.name || "—"),
+        quantity: Number(entry.quantity || 0),
+        place,
+      };
+    });
+    const sent = settleUnload(reserved, pendingPhysical);
+    return (
+      <div className="mb-4 space-y-3" data-testid="unload-loading">
+        <Label>{t("Unloading into")}</Label>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {reserved.map((entry: any, index: number) => {
+            const place = entry.place;
+            const capacity = Number(place?.capacity || 0);
+            const filled = Number(place?.quantity || 0) + Number(sent[index]?.quantity || 0);
+            return (
+              <div key={entry.id} className="flex gap-3 rounded border border-border bg-background p-3">
+                {/* The place in its own shape, filled to what it will hold once this truck is in. */}
+                <SiloDisplayGraphic
+                  id={`unload-loading-${entry.id}`}
+                  type={place?.type || "paddy_silo"}
+                  fill={capacity > 0 ? Math.min(100, Math.round((filled / capacity) * 100)) : 0}
+                  className="h-[96px] w-[68px] shrink-0"
+                />
+                <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+                  <div className="truncate font-mono text-sm text-foreground">
+                    {index + 1}. {entry.name}
+                  </div>
+                  <div className="mt-1">{PLACE_KIND_LABELS[place?.type] || ""}</div>
+                  <div className="mt-1">
+                    {t("Reserved:")} {ton(entry.quantity)}
+                  </div>
+                  <div className="mt-1">
+                    {t("After weighing:")} {ton(sent[index]?.quantity ?? 0)}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <ActiveTransferAdjustments
+          workflow="direct_to_plant"
+          workflowId={item.id}
+          sourceTypes={["batti"]}
+          destinations={sent
+            .filter((share) => share.quantity > 0)
+            .map((share) => ({ id: share.id, name: share.name, quantity: share.quantity }))}
+        />
+      </div>
+    );
+  };
+
   const [showLotWarningDialog, setShowLotWarningDialog] = useState(false);
 
   const handleCompleteUnload = () => {
@@ -1486,6 +1779,7 @@ function Intake() {
 
   return (
     <div className="max-w-6xl mx-auto">
+      {mismatchGuard.dialog}
       <PageHeader
         title={t("Paddy Intake")}
         description={t("Record incoming paddy — issue to unload first, then complete intake after unloading.")}
@@ -1961,6 +2255,7 @@ function Intake() {
                     batti_id: isStoredDirect ? "" : item.batti_id || "",
                     paddy_silo_id: isStoredDirect ? "" : item.paddy_silo_id || "",
                     start_location_id: selectedLocation,
+                    start_location_ids: selectedLocation ? [selectedLocation] : [],
                     storage_image_url: item.paddy_batches?.storage_image_url || null,
                     // Rate typed in New Paddy Intake; may be blank.
                     purchase_rate_qtl:
@@ -2130,95 +2425,7 @@ function Intake() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="space-y-2">
-                                <Label>{t("Select Paddy Silo")}</Label>
-                                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
-                                  {(storagePlaces ?? [])
-                                    .filter((s: any) => s.type === "paddy_silo")
-                                    .map((s: any) => {
-                                      const capacity = Number(s.capacity ?? 0);
-                                      const quantity = Number(s.quantity ?? 0);
-                                      const available =
-                                        capacity > 0 ? Math.max(0, capacity - quantity) : 0;
-                                      const fillPercent =
-                                        capacity > 0 ? Math.round((quantity / capacity) * 100) : 0;
-                                      const siloEntries = buildPaddyEntries(
-                                        String(s.id),
-                                        siloIssued,
-                                        siloDryingEvents,
-                                      );
-                                      const siloProcess = siloEntries[0]?.processStage || "—";
-                                      const siloVariety = siloEntries[0]?.variety || "—";
-                                      const latestUnloadedEvent =
-                                        (paddySiloUnloadEvents ?? [])
-                                          .filter(
-                                            (event: any) =>
-                                              String(event.unload_silo_id) === String(s.id),
-                                          )
-                                          .sort(
-                                            (a: any, b: any) =>
-                                              new Date(
-                                                b.unloaded_at || b.created_at || 0,
-                                              ).getTime() -
-                                              new Date(
-                                                a.unloaded_at || a.created_at || 0,
-                                              ).getTime(),
-                                          )[0] ?? null;
-                                      const selected = completeForm.start_location_id === s.id;
-                                      return (
-                                        <StorageActivityCard
-                                          key={s.id}
-                                          id={String(s.id)}
-                                          name={s.name}
-                                          type="Paddy Silo"
-                                          quantity={s.quantity || 0}
-                                          capacity={s.capacity}
-                                          processes={siloProcess !== "—" ? [siloProcess] : []}
-                                          varieties={siloVariety !== "—" ? [siloVariety] : []}
-                                          inventory={siloEntries}
-                                          isSelected={selected}
-                                          onClick={() => {
-                                            if (
-                                              !isStorageLocationHolding(
-                                                s.activity_status,
-                                                s.drying_status,
-                                              )
-                                            )
-                                              return;
-                                            setCompleteForm({
-                                              ...completeForm,
-                                              start_location_id: s.id,
-                                            });
-                                          }}
-                                          viewMode="graphics"
-                                          siloGraphicType="paddy_silo"
-                                          activity={s.activity_status}
-                                          loading_process={s.loading_process}
-                                          loading_variety={s.loading_variety}
-                                          loadedAtProp={s.loaded_at}
-                                          loading_qty_qtl={s.loading_qty_qtl}
-                                          drying_qty={s.drying_qty}
-                                          drying_status={s.drying_status}
-                                          unloading_qty={s.unloading_qty}
-                                          loading_started_at={s.loading_started_at}
-                                          loaded_at={s.loaded_at}
-                                          drying_started_at={s.drying_started_at}
-                                          drying_completed_at={s.drying_completed_at}
-                                          unloaded_at={
-                                            latestUnloadedEvent?.unloaded_at ??
-                                            latestUnloadedEvent?.created_at ??
-                                            null
-                                          }
-                                        />
-                                      );
-                                    })}
-                                  {(storagePlaces ?? []).filter((s: any) => s.type === "paddy_silo")
-                                    .length === 0 && (
-                                    <div className="rounded-2xl border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-                                      {t("No paddy silos available for selection.")}</div>
-                                  )}
-                                </div>
-                              </div>
+                              renderUnloadPlaces(item)
                             )}
                             {!isStoredDirect && (
                               <div className="grid sm:grid-cols-1 gap-3 mt-3">
@@ -2273,6 +2480,10 @@ function Intake() {
                                 <Button
                                   size="sm"
                                   onClick={() => {
+                                    if (!isStoredDirect) {
+                                      startDirectToPlant(item);
+                                      return;
+                                    }
                                     if (!completeForm.start_location_id) {
                                       toast.error(t("Select location"));
                                       return;
@@ -2318,6 +2529,7 @@ function Intake() {
                         ) : (
                           // Stored Directly: show compact unload form matching provided UI
                           <>
+                            {!isStoredDirect && renderUnloadLoading(pendingComplete ?? item)}
                             <div className="grid sm:grid-cols-2 gap-3">
                               <div className="space-y-2">
                                 <div className="flex min-h-7 items-center justify-between gap-2">

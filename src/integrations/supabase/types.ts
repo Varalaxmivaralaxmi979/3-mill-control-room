@@ -2822,6 +2822,7 @@ export type Database = {
           truck_owner_party_id: string | null
           truck_sheet_number: string | null
           unload_completed_at: string | null
+          unload_destinations: Json | null
           unload_started_at: string | null
         }
         ComputedFields: never
@@ -2851,6 +2852,7 @@ export type Database = {
           truck_owner_party_id?: string | null
           truck_sheet_number?: string | null
           unload_completed_at?: string | null
+          unload_destinations?: Json | null
           unload_started_at?: string | null
         }
         Update: {
@@ -2879,6 +2881,7 @@ export type Database = {
           truck_owner_party_id?: string | null
           truck_sheet_number?: string | null
           unload_completed_at?: string | null
+          unload_destinations?: Json | null
           unload_started_at?: string | null
         }
         Relationships: [
@@ -5150,6 +5153,18 @@ export type Database = {
         Args: { p_source_event_id: string; p_source_silo_id: string }
         Returns: string
       }
+      land_intake_in_place: {
+        Args: {
+          p_batch_id: string
+          p_issue_id: string
+          p_lot: string
+          p_place_id: string
+          p_process: string
+          p_qty: number
+          p_variety: string
+        }
+        Returns: undefined
+      }
       master_reset: { Args: Record<PropertyKey, never>; Returns: undefined }
       master_reset_legacy: {
         Args: Record<PropertyKey, never>
@@ -5372,6 +5387,15 @@ export type Database = {
           p_target_duration_seconds?: number
         }
         Returns: string
+      }
+      start_direct_to_plant_unload: {
+        Args: {
+          p_batti_id?: string
+          p_intake_id: string
+          p_place_ids: string[]
+          p_process?: string
+        }
+        Returns: Json
       }
       start_dryer_load: {
         Args: { p_dryer_id: string; p_target_duration_seconds?: number }
