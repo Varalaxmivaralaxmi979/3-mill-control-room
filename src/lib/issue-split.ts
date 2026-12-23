@@ -35,3 +35,26 @@ export function splitIssue<T extends IssueSource>(
   }
   return { shares, left: left <= TINY ? 0 : round(left) };
 }
+
+export type IssuedGroup = {
+  variety?: unknown;
+  process?: unknown;
+  items?: ReadonlyArray<{ batch_id?: unknown; paddy_batches?: { id?: unknown; variety?: unknown } | null }> | null;
+};
+export type IssuedLot = { variety: unknown; process: unknown; batchId: string | null };
+
+/**
+ * The paddy an issue brings in, one lot per paddy batch behind it, so the mismatch check can
+ * read what each batch has been through. The batch lives on the group's records, not on the group.
+ */
+export function issueIncomingLots(group: IssuedGroup | null | undefined): IssuedLot[] {
+  if (!group) return [];
+  const lots = new Map<string, IssuedLot>();
+  for (const item of group.items ?? []) {
+    const id = String(item?.batch_id || item?.paddy_batches?.id || "");
+    if (!id || lots.has(id)) continue;
+    lots.set(id, { variety: item?.paddy_batches?.variety || group.variety, process: group.process, batchId: id });
+  }
+  if (lots.size > 0) return Array.from(lots.values());
+  return [{ variety: group.variety, process: group.process, batchId: null }];
+}

@@ -121,12 +121,15 @@ type TimePatch = {
   time_tolerance_steam_min?: number;
 };
 /**
- * Mill settings are one existing row that the Owner may change but not create, so a switch
- * changes that row in place. Reports a failure when nothing was changed.
+ * Mill settings are one row (id 1). A switch changes it in place, and creates it with the
+ * defaults when it is missing, as in a copied project. Reports a failure when nothing was saved.
  */
 async function saveMillSettings(patch: Record<string, unknown>) {
   const { id: _id, ...changes } = patch;
-  const { data, error } = await supabase.from("mill_settings").update(changes as never).eq("id", 1).select("id");
+  const { data, error } = await supabase
+    .from("mill_settings")
+    .upsert({ id: 1, ...changes } as never, { onConflict: "id" })
+    .select("id");
   if (error) throw error;
   if (!data || data.length === 0) throw new Error("mill settings not saved");
 }

@@ -40,13 +40,16 @@ export function OpeningBalancesWizard({ open, onOpenChange }: { open: boolean; o
       // 1) Mill settings — opening cash/bank
       const { error: msErr } = await supabase
         .from("mill_settings" as any)
-        .update({
-          opening_cash: Number(cash) || 0,
-          opening_bank: Number(bank) || 0,
-          opening_balances_set: true,
-          set_at: new Date().toISOString(),
-        })
-        .eq("id", 1);
+        .upsert(
+          {
+            id: 1,
+            opening_cash: Number(cash) || 0,
+            opening_bank: Number(bank) || 0,
+            opening_balances_set: true,
+            set_at: new Date().toISOString(),
+          },
+          { onConflict: "id" },
+        );
       if (msErr) throw msErr;
 
       // 2) Inventory — set absolute opening quantities (upsert)

@@ -29,6 +29,13 @@
       "when": 1798044061920,
       "tag": "0003_mill_store_with_godown_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798047265308,
+      "tag": "0004_mill_settings_owner_can_create",
+      "breakpoints": true
     }
   ]
 }

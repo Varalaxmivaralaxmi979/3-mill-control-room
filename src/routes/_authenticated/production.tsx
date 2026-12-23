@@ -6,7 +6,7 @@ import { isGodown } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { processKey } from "@/lib/processes";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
-import { splitIssue } from "@/lib/issue-split";
+import { issueIncomingLots, splitIssue } from "@/lib/issue-split";
 import { useProcesses } from "@/lib/use-processes";
 import { Fragment, useState, useMemo, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1210,17 +1210,7 @@ function Production() {
                 void mismatchGuard.run(
                   godownArrivals.guard({
                     movement: "Issue to paddy silo",
-                    incoming: [
-                      {
-                        variety: selectedProductionGroup?.variety,
-                        process: selectedProductionGroup?.process,
-                        batchId:
-                          selectedProductionGroup?.batchId ||
-                          selectedProductionGroup?.batch_id ||
-                          selectedProductionGroup?.paddy_batches?.id ||
-                          null,
-                      },
-                    ],
+                    incoming: issueIncomingLots(selectedProductionGroup),
                     destinations: targetSiloIds.map((id) => ({
                       id,
                       name: String(paddySiloById.get(id) || "Paddy silo"),
