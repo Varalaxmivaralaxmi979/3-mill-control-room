@@ -46,6 +46,7 @@ import { CookerAnalysisDialog } from "@/components/cooker-analysis-dialog";
 import {
   getStatusTone,
   isStorageLocationHolding,
+  roomLeft,
   STATUS_TONE_CLASSES,
 } from "@/lib/storage-activity";
 import { QuickFillChips } from "@/components/quick-fill-chips";
@@ -2670,6 +2671,7 @@ export function CookerWorkflow({
                 id: String(destination.target_silo_id),
                 name: destination.place?.name ?? "—",
                 quantity: Number(destination.quantity || 0),
+                room: roomLeft(destination.place),
               }))}
             />
           </div>
@@ -3353,7 +3355,7 @@ export function CookerWorkflow({
                                 ),
                               )}
                               destinations={[
-                                { id: String(entry.cooker_id), name: cooker?.name || w("Cooker"), quantity: Number(entry.quantity || 0) },
+                                { id: String(entry.cooker_id), name: cooker?.name || w("Cooker"), quantity: Number(entry.quantity || 0), room: roomLeft(cooker) },
                               ]}
                             />
                           </div>

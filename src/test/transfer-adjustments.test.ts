@@ -3,6 +3,7 @@ import {
   adjustmentPayload,
   adjustmentsError,
   cleanReasons,
+  limitAddition,
   percentOfSent,
   quantityOfSent,
   reasonsError,
@@ -88,5 +89,33 @@ describe("reasons per kind of place", () => {
     expect(reasonsError(["Dust", "dust"])).toBe("Each reason can appear only once");
     expect(reasonsError(["x".repeat(41)])).toBe("A reason can be up to 40 characters");
     expect(reasonsError(["Dust", ""])).toBeNull();
+  });
+});
+
+
+describe("additions stop at the room left in the destination", () => {
+  it("cuts an addition back so what arrives fits the room left", () => {
+    // 10 ton sent into a place with 11 ton of room: at most 1 ton can be added.
+    const add = entry({ key: "a", direction: "add", quantity: 0 });
+    expect(limitAddition([add], add, 3, 10, 11)).toBe(1);
+    // A 2 ton deduction on the same place leaves room for 3 ton of additions.
+    const deduct = entry({ key: "d", quantity: 2 });
+    expect(limitAddition([add, deduct], add, 5, 10, 11)).toBe(3);
+  });
+
+  it("does not limit deductions, or places with no capacity set", () => {
+    const deduct = entry({ key: "d", quantity: 0 });
+    expect(limitAddition([deduct], deduct, 4, 10, 11)).toBe(4);
+    const add = entry({ key: "a", direction: "add", quantity: 0 });
+    expect(limitAddition([add], add, 4, 10, null)).toBe(4);
+  });
+
+  it("refuses to save an addition that would overfill the place", () => {
+    const add = entry({ direction: "add", quantity: 3 });
+    expect(adjustmentsError(10, [add], "silo-1", 11)).toBe(
+      "The additions make more arrive than this place has room for",
+    );
+    expect(adjustmentsError(10, [entry({ direction: "add", quantity: 1 })], "silo-1", 11)).toBeNull();
+    expect(adjustmentsError(10, [add], "silo-1")).toBeNull();
   });
 });

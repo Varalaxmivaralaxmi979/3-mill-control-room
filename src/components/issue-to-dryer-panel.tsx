@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StorageActivityCard } from "@/components/storage-activity-card";
-import { isStorageLocationHolding } from "@/lib/storage-activity";
+import { isStorageLocationHolding, roomLeft } from "@/lib/storage-activity";
 import { QuickFillChips } from "@/components/quick-fill-chips";
 import { matchSourceQuantity } from "@/lib/quick-fill";
 import { TRANSFER_SHAPE_NOTE, canAddDestination, canAddSource, isManyToMany } from "@/lib/transfer-shape";
@@ -896,6 +896,7 @@ export function IssueToDryerPanel() {
                 id: String(event.dryer_id),
                 name: destinationRecords[index]?.name ?? t("Dryer"),
                 quantity: Number(event.qty || 0),
+                room: roomLeft(destinationRecords[index]),
               }))}
             />
           ) : null}

@@ -25,6 +25,7 @@ import { PLACE_KIND_LABELS, placeEntries, storageEntries, storageMoveLots } from
 import { DESTINATION_TYPES, allowedDestinations } from "@/lib/transfer-rules";
 import { useTransferRules } from "@/lib/use-transfer-rules";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
+import { roomLeft } from "@/lib/storage-activity";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { useRiceLotRecords } from "@/lib/use-rice-lots";
 
@@ -420,6 +421,7 @@ function StoreRice({
           id: row.place_id,
           name: places.find((place) => String(place.id) === row.place_id)?.name ?? "—",
           quantity: row.quantity,
+          room: roomLeft(places.find((place) => String(place.id) === row.place_id)),
         }))}
       />
       <Button

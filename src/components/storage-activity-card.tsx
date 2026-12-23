@@ -71,6 +71,8 @@ export function StorageActivityCard(
   const cardProps = {
     ...cardPropsWithHistory,
     onClick: activeLock ? undefined : props.onClick,
+    // The card names the move that holds the place instead of going quietly dead.
+    lockWorkflow: activeLock ? String(activeLock.workflow_type || "another move") : null,
   };
   if (Object.prototype.hasOwnProperty.call(props, "recentActivityOverride")) {
     return (

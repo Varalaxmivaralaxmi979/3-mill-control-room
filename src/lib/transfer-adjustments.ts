@@ -127,13 +127,48 @@ export function withReceivedQuantity(
   ];
 }
 
-/** Why the entries cannot be saved for one destination, or null when they can. */
-export function adjustmentsError(sent: number, entries: readonly AdjustmentEntry[], destinationId: string): string | null {
+/**
+ * Why the entries cannot be saved for one destination, or null when they can. With the room
+ * left in the destination given, an addition may not make what arrives larger than that room.
+ */
+export function adjustmentsError(
+  sent: number,
+  entries: readonly AdjustmentEntry[],
+  destinationId: string,
+  room?: number | null,
+): string | null {
   const mine = entries.filter((entry) => entry.destinationId === destinationId && entry.quantity > 0);
   if (mine.some((entry) => !entry.reason.trim())) return "Choose a reason for every deduction and addition";
   if (mine.length > 0 && receivedQuantity(sent, entries, destinationId) <= 0)
     return "The deductions cannot take away everything that was moved";
+  if (
+    room != null &&
+    mine.some((entry) => entry.direction === "add") &&
+    receivedQuantity(sent, entries, destinationId) > room + 0.0005
+  )
+    return "The additions make more arrive than this place has room for";
   return null;
+}
+
+/**
+ * The quantity one entry may take: an addition is cut back so that what arrives, with the
+ * other entries of its destination, still fits in the room left. Deductions are not limited.
+ */
+export function limitAddition(
+  entries: readonly AdjustmentEntry[],
+  entry: Pick<AdjustmentEntry, "key" | "destinationId" | "direction">,
+  quantity: number,
+  sent: number,
+  room?: number | null,
+): number {
+  const asked = Math.max(0, Number(quantity) || 0);
+  if (room == null || entry.direction !== "add") return asked;
+  const others = receivedQuantity(
+    sent,
+    entries.filter((item) => item.key !== entry.key),
+    entry.destinationId,
+  );
+  return round3(Math.min(asked, Math.max(0, room - others)));
 }
 
 /** The entries as the database functions take them; empty ones are left out. */

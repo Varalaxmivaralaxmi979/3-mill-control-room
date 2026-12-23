@@ -10,6 +10,7 @@ import { useLanguage } from "@/lib/language";
 import {
   adjustmentPayload,
   adjustmentsError,
+  limitAddition,
   percentOfSent,
   quantityOfSent,
   reasonsFor,
@@ -21,7 +22,8 @@ import {
 import { useAdjustmentReasons } from "@/lib/use-adjustment-reasons";
 import { registerAdjustmentSave } from "@/lib/transfer-adjustment-saves";
 
-export type AdjustmentDestination = { id: string; name: string; quantity: number };
+/** `room` is what the place can still take before this transfer arrives; additions stop there. */
+export type AdjustmentDestination = { id: string; name: string; quantity: number; room?: number | null };
 export type AdjustmentWorkflow =
   | "issue_to_production"
   | "issue_to_dryer"
@@ -116,7 +118,11 @@ export function TransferAdjustmentsEditor({
       {destinations.map((destination) => {
         const mine = entries.filter((entry) => entry.destinationId === destination.id);
         const received = receivedQuantity(destination.quantity, entries, destination.id);
-        const error = adjustmentsError(destination.quantity, entries, destination.id);
+        const room = destination.room ?? null;
+        const error = adjustmentsError(destination.quantity, entries, destination.id, room);
+        // An addition is cut back to the room left in the place, so it can never overfill it.
+        const fit = (entry: AdjustmentEntry, quantity: number, direction = entry.direction) =>
+          limitAddition(entries, { ...entry, direction }, quantity, destination.quantity, room);
         const arrivesId = `arrives-${destination.id}`;
         const total = (direction: AdjustmentDirection) =>
           mine.filter((entry) => entry.direction === direction).reduce((sum, entry) => sum + entry.quantity, 0);
@@ -128,6 +134,7 @@ export function TransferAdjustmentsEditor({
               <div className="min-w-0 truncate font-medium">{destination.name}</div>
               <div className="shrink-0 text-muted-foreground">
                 {t("Sent")}: {Number(destination.quantity.toFixed(3))} {t("ton")}
+                {room != null ? ` · ${t("Room left")}: ${fmt(room)} ${t("ton")}` : ""}
               </div>
             </div>
             {mine.map((entry) => {
@@ -152,7 +159,7 @@ export function TransferAdjustmentsEditor({
                         const reason = reasons[direction].includes(entry.reason)
                           ? entry.reason
                           : (reasons[direction][0] ?? "Other");
-                        update(entry.key, { direction, reason });
+                        update(entry.key, { direction, reason, quantity: fit(entry, entry.quantity, direction) });
                       }}
                     >
                       <SelectTrigger id={`${entry.key}-type`} className="h-9" aria-label={t("Type")}>
@@ -186,7 +193,7 @@ export function TransferAdjustmentsEditor({
                       label={`${name} %`}
                       disabled={disabled}
                       value={percentOfSent(entry.quantity, destination.quantity)}
-                      onCommit={(percent) => update(entry.key, { quantity: quantityOfSent(percent, destination.quantity) })}
+                      onCommit={(percent) => update(entry.key, { quantity: fit(entry, quantityOfSent(percent, destination.quantity)) })}
                     />
                   </div>
                   <div className="w-24 space-y-1">
@@ -196,7 +203,7 @@ export function TransferAdjustmentsEditor({
                       label={`${name} ${t("ton")}`}
                       disabled={disabled}
                       value={entry.quantity}
-                      onCommit={(quantity) => update(entry.key, { quantity })}
+                      onCommit={(quantity) => update(entry.key, { quantity: fit(entry, quantity) })}
                     />
                   </div>
                   <Button
@@ -235,8 +242,11 @@ export function TransferAdjustmentsEditor({
                     const typed = event.target.value;
                     setArriving(({ [destination.id]: _done, ...rest }) => rest);
                     if (typed.trim() === "") return;
+                    // More than the place has room for cannot arrive through an addition.
+                    const asked = Number(typed) || 0;
+                    const arrives = room != null ? Math.min(asked, Math.max(room, received)) : asked;
                     onChange(
-                      withReceivedQuantity(entries, destination.id, destination.quantity, Number(typed) || 0, reasons, newKey),
+                      withReceivedQuantity(entries, destination.id, destination.quantity, arrives, reasons, newKey),
                     );
                   }}
                 />
@@ -354,6 +364,8 @@ export function ActiveTransferAdjustments({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sentBy = useRef<Record<string, number>>({});
   sentBy.current = Object.fromEntries(destinations.map((destination) => [destination.id, destination.quantity]));
+  const roomBy = useRef<Record<string, number | null>>({});
+  roomBy.current = Object.fromEntries(destinations.map((destination) => [destination.id, destination.room ?? null]));
 
   // Start from what was saved for this batch, once, unless the operator already typed.
   useEffect(() => {
@@ -379,7 +391,7 @@ export function ActiveTransferAdjustments({
     if (!dirty.current || !id) return;
     const current = latest.current.filter((entry) => entry.destinationId in sentBy.current);
     for (const [destinationId, sent] of Object.entries(sentBy.current)) {
-      const error = adjustmentsError(sent, current, destinationId);
+      const error = adjustmentsError(sent, current, destinationId, roomBy.current[destinationId]);
       if (error) throw new Error(error);
     }
     dirty.current = false;

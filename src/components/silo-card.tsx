@@ -9,10 +9,14 @@ import { sentenceCaseProcess, ton } from "@/lib/format";
 import { useEffect, useMemo, useState } from "react";
 import { doneSignature, doneText } from "@/lib/grain-mismatch";
 import { useDoneSequences } from "@/lib/use-done-sequences";
+import { Lock } from "lucide-react";
 import {
+  busyReason,
+  fillPercent,
   getPendingActivityQuantity,
   getStatusTone,
   isStorageLocationHolding,
+  restingStatus,
   STATUS_TONE_CLASSES,
 } from "@/lib/storage-activity";
 import type { StorageRecentActivity } from "@/lib/storage-recent-activity";
@@ -29,6 +33,8 @@ export interface InventoryEntry {
   historyBatchId?: string | null;
   /** False while the stock is still waiting for its next step, so only finished stages are listed. */
   historyIncludeCurrent?: boolean;
+  /** What a godown lot holds (Paddy, Rice, Husk, …). */
+  product?: string;
   sourceLabel?: string;
   lotNumber?: string;
   loadedAt?: string | number | null;
@@ -86,6 +92,8 @@ export interface SiloCardProps {
   processDoneLabel?: string;
   emptyActivityLabel?: string | null;
   isSelectable?: boolean;
+  /** The move that holds this place, when another transfer has locked it. */
+  lockWorkflow?: string | null;
 }
 
 export function SiloCard({
@@ -102,7 +110,7 @@ export function SiloCard({
   loadedAtProp = null,
   isSelected = false,
   selectionOrder = null,
-  onClick = () => {},
+  onClick,
   viewMode = "graphics",
   siloGraphicType = "paddy_silo",
   graphicHeight = "h-[155px]",
@@ -128,11 +136,19 @@ export function SiloCard({
   processDoneLabel = "",
   emptyActivityLabel = null,
   isSelectable = true,
+  lockWorkflow = null,
   recent_activity_label = null,
   recent_activity_at = null,
 }: SiloCardProps) {
   const { t } = useLanguage();
-  const canSelect = isSelectable && isStorageLocationHolding(activity, drying_status);
+  // A place that is busy or held by another move cannot be chosen; its card says why.
+  const blockedBy = busyReason({ activity, dryingStatus: drying_status, lockWorkflow });
+  const canSelect =
+    isSelectable && !lockWorkflow && isStorageLocationHolding(activity, drying_status);
+  const clickable = canSelect && Boolean(onClick);
+  const blockedNote = blockedBy && isSelectable && (onClick || lockWorkflow)
+    ? `${t("Busy")}: ${t(blockedBy)} — ${t("it can be chosen once this is finished. VIEW BATCH still shows what is inside.")}`
+    : undefined;
   const [liveRuntimeSeconds, setLiveRuntimeSeconds] = useState(total_run_time_seconds);
   const [flipped, setFlipped] = useState(false);
   const filled = Number(quantity || 0);
@@ -147,7 +163,7 @@ export function SiloCard({
     unloading_qty,
   });
   const available = capacityNum != null ? Math.max(0, capacityNum - filled - pendingQty) : null;
-  const fillPercentage = capacityNum != null ? Math.round((filled / capacityNum) * 100) : 0;
+  const fillPercentage = fillPercent(filled, capacityNum);
   const latestEntry =
     inventory.slice().sort((a, b) => {
       const aTime = a.loadedAt ? new Date(String(a.loadedAt)).getTime() : 0;
@@ -156,7 +172,7 @@ export function SiloCard({
     })[0] ?? null;
   const clean = (value: unknown) => {
     const text = String(value ?? "").trim();
-    return text && !["—", "None", "null", "undefined", "RNR"].includes(text) ? text : "";
+    return text && !["—", "None", "null", "undefined"].includes(text) ? text : "";
   };
   const inventoryVarieties = Array.from(
     new Set(inventory.map((entry) => entry.variety).filter((value) => value && value !== "—")),
@@ -289,6 +305,17 @@ export function SiloCard({
         {t("Mixed batches")}
       </Badge>
     ) : null;
+  // Only a card that could otherwise be chosen explains why it cannot be.
+  const busyBadge = blockedBy && isSelectable && (onClick || lockWorkflow) ? (
+    <Badge
+      variant="outline"
+      data-testid="silo-card-busy"
+      className="mt-0.5 gap-1 border-foreground/30 bg-background px-1.5 py-0 text-[10px] font-semibold text-foreground"
+    >
+      <Lock aria-hidden className="size-3" />
+      {t("Busy")}: {t(blockedBy)}
+    </Badge>
+  ) : null;
   const processDoneFront = mixedDone ? (
     <>
       <div className="font-semibold">
@@ -382,8 +409,10 @@ export function SiloCard({
     if (isDrying) return `Drying • Total Dry Time: ${formatDuration(liveRuntimeSeconds)}`;
     if (isBoiling) return `Boiling • Total Boil Time: ${formatDuration(liveRuntimeSeconds)}`;
     if (isCooking) return `Cooking • Total Cook Time: ${formatDuration(liveRuntimeSeconds)}`;
-    return "Holding";
+    // At rest: a place with nothing inside is Empty, not Holding.
+    return t(restingStatus(filled));
   }, [
+    filled,
     activity,
     drying_qty,
     drying_status,
@@ -514,6 +543,7 @@ export function SiloCard({
               <div key={entry.id} className="rounded border border-border bg-slate-50 p-2">
                 <div className="font-semibold">{entry.sourceLabel || entry.lotNumber || t("Batch")}</div>
                 <div>{t("Quantity")}: {formatTonValue(Number(entry.quantity || 0))}</div>
+                {entry.product ? <div>{t("Product")}: {t(entry.product)}</div> : null}
                 <div>{t("Process")}: {entry.processStage || "—"}</div>
                 <div>
                   {t("Process Done")}:{" "}
@@ -555,11 +585,14 @@ export function SiloCard({
   if (viewMode === "boxes") {
     return (
       <Card
-        className={`relative p-3 transition hover:shadow-lg cursor-pointer ${
-          !canSelect && !flipped ? "opacity-70" : ""
-        } ${isSelected ? "border-2 border-primary bg-primary/10" : toneClass}`}
+        className={`relative p-3 transition ${
+          clickable ? "cursor-pointer hover:shadow-lg" : blockedNote ? "cursor-not-allowed" : ""
+        } ${!canSelect && !flipped ? "opacity-70" : ""} ${
+          isSelected ? "border-2 border-primary bg-primary/10" : toneClass
+        }`}
         onClick={canSelect ? onClick : undefined}
         aria-disabled={!canSelect}
+        title={blockedNote}
       >
         {showSelectionBadge ? (
           <div className="absolute right-2 top-2 z-10">
@@ -573,6 +606,7 @@ export function SiloCard({
             <div className="text-sm font-semibold leading-tight">{name}</div>
             <div className="text-[10px] text-muted-foreground">{type}</div>
             {mixedBadge}
+            {busyBadge}
           </div>
           <div className="text-[10px] text-muted-foreground">
             {capacityNum != null ? `${fillPercentage}%` : "—"}
@@ -648,11 +682,14 @@ export function SiloCard({
 
   return (
     <Card
-      className={`relative p-0.5 transition hover:shadow-lg cursor-pointer ${
-        !canSelect && !flipped ? "opacity-70" : ""
-      } ${isSelected ? "border-2 border-primary bg-primary/10" : toneClass}`}
+      className={`relative p-0.5 transition ${
+        clickable ? "cursor-pointer hover:shadow-lg" : blockedNote ? "cursor-not-allowed" : ""
+      } ${!canSelect && !flipped ? "opacity-70" : ""} ${
+        isSelected ? "border-2 border-primary bg-primary/10" : toneClass
+      }`}
       onClick={canSelect ? onClick : undefined}
       aria-disabled={!canSelect}
+      title={blockedNote}
     >
       {showSelectionBadge ? (
         <div className="absolute right-2 top-2 z-10">
@@ -666,6 +703,7 @@ export function SiloCard({
           <div className="text-xs font-semibold leading-tight">{name}</div>
           <div className="text-[10px] text-muted-foreground">{type}</div>
           {mixedBadge}
+          {busyBadge}
         </div>
         <div className="text-[10px] text-muted-foreground">
           {capacityNum != null ? `${fillPercentage}%` : "—"}

@@ -43,7 +43,55 @@ export function isStorageLocationHolding(
   const currentDryingStatus = String(dryingStatus ?? "")
     .trim()
     .toLowerCase();
-  return (currentActivity || currentDryingStatus || "holding") === "holding";
+  return RESTING.includes(currentActivity || currentDryingStatus);
+}
+
+/** A place that is not part of any work right now, whether or not it holds grain. */
+const RESTING = ["", "holding", "empty", "available"];
+
+/** What a place at rest is called: Empty with nothing inside, Holding otherwise. */
+export function restingStatus(quantity: number | string | null | undefined): "Holding" | "Empty" {
+  return toStorageNumber(quantity) > 0 ? "Holding" : "Empty";
+}
+
+/** How full a place is, 0 to 100: never above full, and 0 when no capacity is set. */
+export function fillPercent(
+  quantity: number | string | null | undefined,
+  capacity: number | string | null | undefined,
+): number {
+  const full = toStorageNumber(capacity);
+  if (full <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((toStorageNumber(quantity) / full) * 100)));
+}
+
+/** The room left in a place for grain to arrive, or null when it has no capacity set. */
+export function roomLeft(
+  place?: { capacity?: number | string | null; quantity?: number | string | null } | null,
+): number | null {
+  if (!place || place.capacity == null) return null;
+  return Math.max(0, toStorageNumber(place.capacity) - toStorageNumber(place.quantity));
+}
+
+const words = (value: string) => {
+  const text = value.replace(/_/g, " ").trim().toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/**
+ * Why a place cannot be chosen right now, in words for its card: the work it is busy with,
+ * or the move that holds it. Null when it is free.
+ */
+export function busyReason(input: {
+  activity?: string | null;
+  dryingStatus?: string | null;
+  lockWorkflow?: string | null;
+}): string | null {
+  const phase = String(input.activity || input.dryingStatus || "")
+    .trim()
+    .toLowerCase();
+  if (!RESTING.includes(phase)) return words(phase);
+  const lock = String(input.lockWorkflow ?? "").trim();
+  return lock ? words(lock) : null;
 }
 
 export function toStorageNumber(value: number | string | null | undefined): number {

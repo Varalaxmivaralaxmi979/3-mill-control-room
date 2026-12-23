@@ -70,7 +70,8 @@ import {
 } from "@/lib/inventory";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { useGodownArrivals, type GodownArrivalEntry } from "@/components/godown-arrival";
-import { isGodown } from "@/lib/godown-arrivals";
+import { isGodown, productLabel } from "@/lib/godown-arrivals";
+import { restingStatus, roomLeft } from "@/lib/storage-activity";
 
 import { equipmentProcessDone, isCookerLikeType } from "@/lib/cooker-equipment";
 import { TransferSideBox } from "@/components/transfer-side-box";
@@ -1460,7 +1461,7 @@ function Page() {
       (
         await supabase
           .from("godown_lot_inventory")
-          .select("id, godown_id, lot_number, quantity_qtl, updated_at")
+          .select("id, godown_id, lot_number, quantity_qtl, updated_at, product, variety")
       ).data ?? [],
   });
 
@@ -1618,7 +1619,12 @@ function Page() {
       return;
     }
     const adjustmentError = transferTakesAdjustments
-      ? adjustmentsError(nextQty, transferAdjustments, String(transferDestinationSilo?.id ?? ""))
+      ? adjustmentsError(
+          nextQty,
+          transferAdjustments,
+          String(transferDestinationSilo?.id ?? ""),
+          roomLeft(transferDestinationSilo),
+        )
       : null;
     if (adjustmentError) {
       toast.error(t(adjustmentError));
@@ -3037,8 +3043,9 @@ function Page() {
                                 .map((lot: any) => ({
                                   id: String(lot.id),
                                   quantity: Number(lot.quantity_qtl || 0),
-                                  variety: "—",
+                                  variety: lot.variety || "—",
                                   processStage: "—",
+                                  product: productLabel(lot.product),
                                   sourceLabel: lot.lot_number || "Lot",
                                   lotNumber: lot.lot_number || "—",
                                   movementHistory: [
@@ -3086,8 +3093,9 @@ function Page() {
                                 .map((lot: any) => ({
                                   id: String(lot.id),
                                   quantity: Number(lot.quantity_qtl || 0),
-                                  variety: "—",
+                                  variety: lot.variety || "—",
                                   processStage: "—",
+                                  product: productLabel(lot.product),
                                   sourceLabel: lot.lot_number || "Lot",
                                   lotNumber: lot.lot_number || "—",
                                   movementHistory: [
@@ -3211,7 +3219,7 @@ function Page() {
                                   ? "Loading"
                                   : currentCookerOperation?.status === "unloading"
                                     ? "Unloading"
-                                    : "Holding"
+                                    : restingStatus(quantity)
                               : silo.type === "dryer"
                                 ? String(silo.drying_status ?? "").toLowerCase() === "drying" ||
                                   (dryerRuns as any[]).some(
@@ -3219,7 +3227,7 @@ function Page() {
                                       String(run.dryer_id) === String(silo.id) && !run.ended_at,
                                   )
                                   ? "Drying"
-                                  : persistedActivity || "Holding"
+                                  : persistedActivity || restingStatus(quantity)
                                 : (persistedActivity ?? "");
                           const activeUnloadDestinationName =
                             silo.type === "dryer"
@@ -3259,6 +3267,7 @@ function Page() {
                                 processDone: entry.processDone,
                                 sourceLabel: entry.sourceLabel,
                                 lotNumber: entry.lotNumber,
+                                product: entry.product,
                                 loadedAt: entry.loadedAt,
                                 analysisRecords: entry.analysisRecords?.length
                                   ? entry.analysisRecords
@@ -3402,6 +3411,7 @@ function Page() {
                     id: String(transferDestinationSilo!.id),
                     name: transferDestinationSilo!.name,
                     quantity: Number(transferQuantity || 0),
+                    room: roomLeft(transferDestinationSilo),
                   },
                 ]}
                 entries={transferAdjustments}

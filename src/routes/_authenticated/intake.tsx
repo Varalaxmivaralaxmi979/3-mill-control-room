@@ -79,6 +79,7 @@ import { SiloDisplayGraphic } from "@/components/silo-display-graphic";
 import { ActiveTransferAdjustments } from "@/components/transfer-adjustments";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
 import { useGodownLots } from "@/components/godown-arrival";
+import { roomLeft } from "@/lib/storage-activity";
 import { arrivalProblem, findLot, isGodown, lotVarietyMismatch, resolveLot } from "@/lib/godown-arrivals";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { isPlacePicked } from "@/lib/place-picks";
@@ -1814,7 +1815,12 @@ function Intake() {
           sourceTypes={["batti"]}
           destinations={sent
             .filter((share) => share.quantity > 0)
-            .map((share) => ({ id: share.id, name: share.name, quantity: share.quantity }))}
+            .map((share) => ({
+              id: share.id,
+              name: share.name,
+              quantity: share.quantity,
+              room: roomLeft(reserved.find((entry: any) => String(entry.id) === String(share.id))?.place),
+            }))}
         />
       </div>
     );

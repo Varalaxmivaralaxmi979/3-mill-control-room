@@ -90,6 +90,8 @@ export type InventoryEntry = {
   quantity: number;
   processStage: string;
   sourceLabel: string;
+  /** What a godown lot holds (Paddy, Rice, Husk, …). */
+  product?: string;
   dryCount?: number;
   loadedAt?: string | number | null;
   unloadedAt?: string | number | null;

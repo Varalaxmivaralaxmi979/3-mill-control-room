@@ -43,6 +43,7 @@ import { isGodown } from "@/lib/godown-arrivals";
 import {
   getDryerActivityDisplayStatus,
   getStatusTone,
+  roomLeft,
   STATUS_TONE_CLASSES,
 } from "@/lib/storage-activity";
 import { QuickFillChips } from "@/components/quick-fill-chips";
@@ -1467,7 +1468,6 @@ function PlantPage() {
                 varieties={cardVarieties}
                 inventory={dryerInventory}
                 isSelected={false}
-                onClick={() => {}}
                 viewMode="graphics"
                 siloGraphicType="dryer"
                 graphicHeight="h-[170px]"
@@ -2064,7 +2064,6 @@ function PlantPage() {
                 varieties={cardVarieties}
                 inventory={dryerInventory}
                 isSelected={false}
-                onClick={() => {}}
                 viewMode="graphics"
                 siloGraphicType="dryer"
                 graphicHeight="h-[170px]"
@@ -4059,6 +4058,7 @@ function PlantPage() {
                     id: String(dest.destId),
                     name: dest.destName,
                     quantity: dest.qty,
+                    room: roomLeft(allPlaces.find((place: any) => String(place.id) === String(dest.destId))),
                   }))}
                 />
                 {!transferred && (

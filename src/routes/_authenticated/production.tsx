@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ActiveTransferAdjustments, AdjustmentLines } from "@/components/transfer-adjustments";
+import { roomLeft } from "@/lib/storage-activity";
 import { flushTransferAdjustments } from "@/lib/transfer-adjustment-saves";
 import { processKey } from "@/lib/processes";
 import { lotsFromInventory, useMismatchGuard } from "@/components/grain-mismatch-guard";
@@ -1338,7 +1339,7 @@ function Production() {
                       sourceTypes={["batti"]}
                       destinations={(group.allocations || [])
                         .filter((s: any) => s.activity_status === "loading")
-                        .map((s: any) => ({ id: String(s.id), name: String(s.name), quantity: Number(s.loading_qty_qtl || 0) }))}
+                        .map((s: any) => ({ id: String(s.id), name: String(s.name), quantity: Number(s.loading_qty_qtl || 0), room: roomLeft(s) }))}
                     />
                   </div>
                 </Card>
